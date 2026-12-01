@@ -317,6 +317,22 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
             lines.append(f"| {address} | {idr(comp.get('price'))} | {comp.get('land_area', '—')}/{comp.get('building_area', '—')} | {_price_per_sqm(comp.get('negotiated_price') or comp.get('price'), comp.get('building_area'))} | {_price_per_sqm(comp.get('negotiated_price') or comp.get('price'), comp.get('land_area'))} | {source} |")
         lines.append("Harga/m² memakai asking/adjusted price sesuai field yang tersedia, bukan harga transaksi terverifikasi. Perbedaan luas adalah indikator value driver, bukan uplift ARV otomatis.")
         lines.append("")
+    ensemble = snapshot.get("valuation_ensemble") if isinstance(snapshot.get("valuation_ensemble"), dict) else {}
+    ensemble_methods = _as_rows(ensemble.get("methods"))
+    if ensemble_methods:
+        lines += ["### Triangulasi Valuasi Multi-Metode", "| Metode | Nilai indikatif | Dasar / sumber | Catatan |", "|---|---:|---|---|"]
+        for method in ensemble_methods:
+            lines.append(f"| {method.get('method')} | {idr(method.get('value'))} | {method.get('source_note') or '—'} | {method.get('warning') or 'Cross-check; bukan pengganti ARV utama'} |")
+        dispersion_label = f"{to_float(ensemble.get('dispersion_pct')):.1f}%" if ensemble.get("dispersion_pct") is not None else "belum dapat dihitung"
+        lines.append(f"Status cross-check: **{ensemble.get('status')}**; median lintas metode yang dapat dibandingkan: {idr(ensemble.get('crosscheck_median')) if ensemble.get('crosscheck_median') else 'belum tersedia'}; dispersi: {dispersion_label}. Metode tidak diberi bobot arbitrer dan nilai income capitalization dipisahkan dari harga jual end-user.")
+        lines.append("")
+    potential_dupes = _as_rows(market.get("potential_duplicates"))
+    if potential_dupes:
+        lines += ["### Kandidat Listing Duplikat untuk Review", "| Listing A | Listing B | Indikasi |", "|---|---|---|"]
+        for item in potential_dupes[:20]:
+            lines.append(f"| {item.get('name_a')} | {item.get('name_b')} | {'; '.join(item.get('reasons') or [])} |")
+        lines.append("Kandidat duplikat tidak dihapus otomatis. Owner perlu memeriksa apakah listing berasal dari rumah fisik yang sama.")
+        lines.append("")
 
     lines += [""]
     lines += _matrix_markdown("4. Rincian Total Modal per Level Bidding", scenarios, _capital_matrix(scenarios))
@@ -358,6 +374,38 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
         lines.append("Break-even dan stress-test adalah hasil model deterministik pada input saat ini; bukan jaminan bahwa aset dapat dijual pada harga tersebut. Cadangan kas yang belum terpakai tidak otomatis dianggap biaya.")
     else:
         lines.append(str(stress.get("reason") or "Break-even belum tersedia karena nilai exit atau harga bid belum tersedia."))
+    probabilistic = snapshot.get("probabilistic_analysis") if isinstance(snapshot.get("probabilistic_analysis"), dict) else {}
+    mc_limit = probabilistic.get("at_auction_limit") if isinstance(probabilistic.get("at_auction_limit"), dict) else {}
+    lines += ["", "### Simulasi Probabilistik Monte Carlo"]
+    if mc_limit.get("available"):
+        profit_stats = mc_limit.get("net_profit_stats") or {}
+        roi_stats = mc_limit.get("roi_stats_pct") or {}
+        exit_stats = mc_limit.get("exit_price_stats") or {}
+        lines += [
+            f"- Bid yang diuji: {idr(mc_limit.get('bid_price'))}",
+            f"- Iterasi / seed: {mc_limit.get('iterations_completed')} / {mc_limit.get('seed')}",
+            f"- Exit P10/P50/P90: {idr(exit_stats.get('p10'))} / {idr(exit_stats.get('p50'))} / {idr(exit_stats.get('p90'))}",
+            f"- Profit mean simulasi: {idr(profit_stats.get('mean'))}; P10/P50/P90: {idr(profit_stats.get('p10'))} / {idr(profit_stats.get('p50'))} / {idr(profit_stats.get('p90'))}",
+            f"- ROI P10/P50/P90: {pct(roi_stats.get('p10'))} / {pct(roi_stats.get('p50'))} / {pct(roi_stats.get('p90'))}",
+            f"- Frekuensi simulasi profit negatif: {to_float(mc_limit.get('simulated_frequency_loss_pct')):.1f}%",
+            f"- Frekuensi simulasi ROI ≥ minimum: {to_float(mc_limit.get('simulated_frequency_roi_at_least_minimum_pct')):.1f}%",
+            f"- Frekuensi simulasi ROI ≥ GO: {to_float(mc_limit.get('simulated_frequency_roi_at_least_go_pct')):.1f}%",
+            f"- Frekuensi simulasi kekurangan kas: {pct(mc_limit.get('simulated_frequency_cash_shortfall_pct')) if mc_limit.get('simulated_frequency_cash_shortfall_pct') is not None else 'Belum dapat dihitung'}",
+            f"- Rentang exit (min/mode/max): {idr((mc_limit.get('exit_range') or {}).get('minimum'))} / {idr((mc_limit.get('exit_range') or {}).get('most_likely'))} / {idr((mc_limit.get('exit_range') or {}).get('maximum'))}",
+            "**Peringatan interpretasi:** persentase di atas adalah frekuensi hasil di dalam simulasi, bersyarat pada distribusi dan asumsi korelasi yang dipilih Owner. Ini bukan probabilitas empiris/terkalibrasi bahwa proyek nyata pasti untung atau rugi.",
+            str(mc_limit.get("interpretation_warning") or ""),
+        ]
+        driver_rows = _as_rows(mc_limit.get("roi_driver_rank_correlations"))
+        if driver_rows:
+            lines += ["", "**Faktor sensitivitas ROI dalam simulasi (Spearman rank correlation):**", "| Faktor | Korelasi dengan ROI | Arah |", "|---|---:|---|"]
+            for row in driver_rows:
+                lines.append(f"| {row.get('driver') or '—'} | {to_float(row.get('spearman_rho_with_roi')):.3f} | {row.get('direction') or '—'} |")
+            lines.append("Korelasi ini menunjukkan sensitivitas dalam simulasi, bukan hubungan kausal atau estimasi empiris dari histori transaksi Kayna.")
+        ceiling_mc = probabilistic.get("at_model_bid_ceiling") if isinstance(probabilistic.get("at_model_bid_ceiling"), dict) else {}
+        if ceiling_mc.get("available"):
+            lines.append(f"- Pada model bid ceiling {idr(ceiling_mc.get('bid_price'))}: frekuensi ROI ≥ minimum {to_float(ceiling_mc.get('simulated_frequency_roi_at_least_minimum_pct')):.1f}%; frekuensi rugi {to_float(ceiling_mc.get('simulated_frequency_loss_pct')):.1f}%; frekuensi kekurangan kas {pct(ceiling_mc.get('simulated_frequency_cash_shortfall_pct')) if ceiling_mc.get('simulated_frequency_cash_shortfall_pct') is not None else 'Belum dapat dihitung'}.")
+    else:
+        lines.append("Monte Carlo belum tersedia: " + str(mc_limit.get("reason") or probabilistic.get("reason") or "nilai exit belum tersedia."))
     lines += ["", "## 9. RAB Ringkas dan Durasi per Pekerjaan"]
     lines += ["| Kelompok | Pekerjaan | Volume | Harga satuan | Subtotal dasar | Durasi C/D/K (hari kerja) |", "|---|---|---:|---:|---:|---:|"]
     for row in rab_rows[:80]:
@@ -646,6 +694,21 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
             ])
         add_table(["Alamat lengkap", "Harga penawaran", "LT / LB (m²)", "Rp/m² LB", "Rp/m² LT", "URL / sumber"], comp_rows, widths=[2.15, .9, .72, .8, .8, 1.25])
         doc.add_paragraph("Harga/m² dihitung dari asking/adjusted price dan luas yang diinput. Ini indikator pembanding, bukan harga transaksi terverifikasi atau penyesuaian ARV otomatis.")
+    ensemble = snapshot.get("valuation_ensemble") if isinstance(snapshot.get("valuation_ensemble"), dict) else {}
+    ensemble_methods = _as_rows(ensemble.get("methods"))
+    if ensemble_methods:
+        doc.add_heading("Triangulasi Valuasi Multi-Metode", level=2)
+        add_table(["Metode", "Nilai indikatif", "Dasar / sumber", "Catatan"], [
+            [str(x.get("method") or "—"), idr(x.get("value")), str(x.get("source_note") or "—"), str(x.get("warning") or "Cross-check; bukan pengganti ARV utama")]
+            for x in ensemble_methods
+        ], widths=[1.7, 1.0, 2.0, 1.6])
+        dispersion_label = f"{to_float(ensemble.get('dispersion_pct')):.1f}%" if ensemble.get("dispersion_pct") is not None else "belum dapat dihitung"
+        doc.add_paragraph(f"Status cross-check: {ensemble.get('status')}; median metode yang dapat dibandingkan: {idr(ensemble.get('crosscheck_median')) if ensemble.get('crosscheck_median') else 'belum tersedia'}; dispersi: {dispersion_label}. Tidak ada bobot arbitrer; income capitalization dipisahkan dari harga jual end-user.")
+    potential_dupes = _as_rows(market.get("potential_duplicates"))
+    if potential_dupes:
+        doc.add_heading("Kandidat Listing Duplikat untuk Review", level=2)
+        add_table(["Listing A", "Listing B", "Indikasi"], [[str(x.get("name_a")), str(x.get("name_b")), "; ".join(x.get("reasons") or [])] for x in potential_dupes[:20]], widths=[2.0, 2.0, 2.8])
+        doc.add_paragraph("Kandidat duplikat tidak dihapus otomatis; Owner perlu memeriksa apakah listing berasal dari rumah fisik yang sama.")
 
     scenario_headers = ["Komponen"] + [_scenario_header(sc) for sc in scenarios]
     matrix_widths = [2.65] + [1.35] * len(scenarios)
@@ -710,6 +773,37 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
         doc.add_paragraph("Stress-test dan BEP dihitung deterministik dari input saat ini. Cadangan likuiditas yang belum terpakai tidak otomatis menjadi biaya proyek.")
     else:
         doc.add_paragraph(str(stress.get("reason") or "BEP belum tersedia karena nilai exit atau harga bid belum tersedia."))
+    probabilistic = snapshot.get("probabilistic_analysis") if isinstance(snapshot.get("probabilistic_analysis"), dict) else {}
+    mc_limit = probabilistic.get("at_auction_limit") if isinstance(probabilistic.get("at_auction_limit"), dict) else {}
+    doc.add_heading("Simulasi Probabilistik Monte Carlo", level=2)
+    if mc_limit.get("available"):
+        profit_stats = mc_limit.get("net_profit_stats") or {}
+        roi_stats = mc_limit.get("roi_stats_pct") or {}
+        exit_stats = mc_limit.get("exit_price_stats") or {}
+        add_table(["Indikator", "Hasil"], [
+            ["Bid yang diuji", idr(mc_limit.get("bid_price"))],
+            ["Iterasi / seed", f"{mc_limit.get('iterations_completed')} / {mc_limit.get('seed')}"],
+            ["Exit P10 / P50 / P90", " / ".join(idr(exit_stats.get(k)) for k in ("p10", "p50", "p90"))],
+            ["Profit mean simulasi", idr(profit_stats.get("mean"))],
+            ["Profit P10 / P50 / P90", " / ".join(idr(profit_stats.get(k)) for k in ("p10", "p50", "p90"))],
+            ["ROI P10 / P50 / P90", " / ".join(pct(roi_stats.get(k)) for k in ("p10", "p50", "p90"))],
+            ["Frekuensi simulasi profit negatif", f"{to_float(mc_limit.get('simulated_frequency_loss_pct')):.1f}%"],
+            ["Frekuensi simulasi ROI ≥ minimum", f"{to_float(mc_limit.get('simulated_frequency_roi_at_least_minimum_pct')):.1f}%"],
+            ["Frekuensi simulasi ROI ≥ GO", f"{to_float(mc_limit.get('simulated_frequency_roi_at_least_go_pct')):.1f}%"],
+            ["Frekuensi simulasi kekurangan kas", pct(mc_limit.get("simulated_frequency_cash_shortfall_pct")) if mc_limit.get("simulated_frequency_cash_shortfall_pct") is not None else "Belum tersedia"],
+        ], widths=[3.3, 3.5])
+        doc.add_paragraph("PERINGATAN: persentase adalah frekuensi di dalam simulasi berdasarkan rentang triangular dan asumsi korelasi Owner; bukan probabilitas empiris/terkalibrasi bahwa proyek nyata pasti untung atau rugi.")
+        doc.add_paragraph(str(mc_limit.get("interpretation_warning") or ""))
+        driver_rows = _as_rows(mc_limit.get("roi_driver_rank_correlations"))
+        if driver_rows:
+            doc.add_paragraph("Faktor sensitivitas ROI dalam simulasi (Spearman rank correlation)")
+            add_table(["Faktor", "Korelasi dengan ROI", "Arah"], [
+                [str(row.get("driver") or "—"), f"{to_float(row.get('spearman_rho_with_roi')):.3f}", str(row.get("direction") or "—")]
+                for row in driver_rows
+            ], widths=[2.4, 1.7, 1.3])
+            doc.add_paragraph("Korelasi ini menunjukkan sensitivitas dalam simulasi, bukan hubungan kausal atau estimasi empiris dari histori transaksi Kayna.")
+    else:
+        doc.add_paragraph(str(mc_limit.get("reason") or probabilistic.get("reason") or "Monte Carlo belum tersedia karena nilai exit belum tersedia."))
 
     # Start the detailed RAB on a fresh page so its heading and first work rows
     # are not stranded at the foot of the bidding-strategy page.

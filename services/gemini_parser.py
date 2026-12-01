@@ -849,6 +849,9 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
         "at_limit_python_result": at_limit,
         "scenario_results_python": snapshot.get("feasibility_scenarios", []),
         "financial_stress_test_python": snapshot.get("financial_stress_test", {}),
+        "probabilistic_analysis_python": snapshot.get("probabilistic_analysis", {}),
+        "valuation_ensemble_python": snapshot.get("valuation_ensemble", {}),
+        "potential_duplicate_comparables": market.get("potential_duplicates", []),
         "mao": snapshot.get("mao", {}),
         "portfolio_context": {
             "as_of": (snapshot.get("portfolio_context") or {}).get("as_of"),
@@ -881,6 +884,10 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
         "cepat/moderat/tekanan, stress-test/BEP, sensitivitas, strategi MAO/walk-away, dan pilihan Owner: GO, CONDITIONAL GO, HOLD, SKIP. "
         "PENTING: scenario_results_python adalah sumber otoritatif untuk label Cepat/Moderat/Tekanan; jangan menukar angka antarbaris. "
         "financial_stress_test_python adalah sumber otoritatif untuk BEP, exit price hurdle, holding tolerance, dan skenario downside. "
+        "probabilistic_analysis_python berisi frekuensi simulasi Monte Carlo bersyarat pada distribusi triangular, seed, dan asumsi korelasi yang diinput Owner. "
+        "JANGAN menyebut frekuensi Monte Carlo sebagai probabilitas empiris/terkalibrasi keberhasilan proyek. Jelaskan bahwa hasilnya hanya frekuensi dalam model dan sensitif terhadap rentang asumsi. "
+        "Jika roi_driver_rank_correlations tersedia, gunakan hanya untuk menjelaskan faktor sensitivitas paling kuat di dalam simulasi; jangan menyebutnya sebab-akibat atau korelasi historis. "
+        "valuation_ensemble_python adalah cross-check beberapa pendekatan; jangan mencampur nilai income capitalization dengan harga jual end-user tanpa penjelasan. Income approach menggunakan NOI setelah rasio biaya operasi. Cost cross-check dapat memakai power-law size adjustment; jelaskan alpha sebagai asumsi Owner, bukan koefisien pasar lokal terkalibrasi. Jangan membuat weighted average baru. "
         "Tingkat valuasi Konservatif/Dasar/Optimistis bukan nama skenario proyek. Jangan menghitung ulang angka. Jika menyebut angka, salin persis dari field Python dan sebutkan label skenarionya; lebih baik narasi menjelaskan implikasi dan merujuk tabel Python. "
         "Gunakan portfolio_context untuk menilai kas yang terikat, komitmen, proyek aktif, dan rekam jejak; jangan menyatakan dana proyek aktif tersedia kembali kecuali ada tanggal realisasi yang tercatat. "
         "Risk Register cost_reserve adalah buffer kas tambahan. Bandingkan deskripsi risiko dengan contingency renovasi dan hidden-condition reserve; bila ruang lingkupnya sama, tandai potensi double counting dan minta Owner mengonfirmasi alokasi, jangan menjumlahkannya seolah-olah biaya aktual. Cadangan yang belum terpakai tidak sama dengan biaya proyek aktual. "

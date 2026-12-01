@@ -1,3 +1,27 @@
+## [1.0.27] - 2026-12-01
+
+### Added
+- Reproducible Monte Carlo underwriting at auction limit and model bid ceiling with Owner-editable triangular input ranges for exit value, renovation overrun, holding period and risk-reserve utilization.
+- Simulation P10/P50/P90 outputs, conditional simulated frequencies for loss / ROI hurdles / cash shortfall, and Spearman rank sensitivity drivers for exit price, renovation overrun, holding period and reserve utilization.
+- Explicit simulation limitations: frequencies are conditional on assumed distributions and shared market/execution stress factors; they are not empirical calibrated real-world probabilities.
+- Valuation triangulation diagnostics for Comparable Market, separately sourced land + depreciated replacement cost with explicit size elasticity, and NOI capitalization. Income approach uses rent less operating-expense assumption and is not merged into end-user sale-value consensus. Owner-entered ARV is not mislabelled as independent comparable evidence.
+- Potential duplicate comparable flags using URL, address/name similarity, coordinates, price and dimensions; user review is required and rows are never automatically deleted.
+- Documentation for model governance, required historical data, and readiness criteria for future Bayesian, Kalman, conformal and survival-analysis methods.
+
+### Changed
+- Rental income cross-check now capitalizes estimated NOI after an explicit operating-expense ratio rather than gross rent.
+- AI Feasibility prompt receives probabilistic diagnostics and is instructed not to treat simulation frequencies as calibrated event probabilities or create new weighted valuations.
+
+### Compatibility
+- No Google Sheets tab/header/schema migration. New fields/results remain in the existing analysis JSON snapshot.
+- No new third-party Python dependency; simulation uses Python standard library.
+- `.streamlit/secrets.toml` is not included or overwritten.
+
+### Verification
+- Automated regression suite: 307 passed before final package validation; rerun result recorded in release guide.
+- Python compile checks, ZIP integrity, secret/cache scan and DOCX/PDF report tests performed locally.
+- Live Streamlit Cloud, Google Sheets and Gemini API integration was not performed in this environment.
+
 # Changelog
 
 ## 1.0.26 — 2026-11-28

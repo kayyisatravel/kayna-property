@@ -1,0 +1,26 @@
+PFMS V1.0.27 — UPGRADE PATCH MANIFEST
+Baseline: V1.0.26
+Target: V1.0.27
+
+Files:
+CHANGELOG.md
+README.md
+app.py
+config.py
+core/comparable_quality.py
+core/probabilistic_engine.py
+core/underwriting.py
+core/valuation_ensemble.py
+docs/PROBABILISTIC_UNDERWRITING_AND_MODEL_GOVERNANCE_V1.0.27.md
+reports/report_builder.py
+services/gemini_parser.py
+tests/test_v124_static_app_safety.py
+tests/test_v127_probabilistic_engine.py
+PFMS_V1.0.27_PATCH_NOTES.md
+PFMS_V1.0.27_RELEASE_GUIDE.md
+PFMS_V1.0.27_PATCH_MANIFEST.txt
+
+No Google Sheets schema migration.
+No new third-party runtime dependency.
+Do not overwrite .streamlit/secrets.toml.
+No __pycache__ or .pyc files in release archives.

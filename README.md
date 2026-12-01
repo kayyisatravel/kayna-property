@@ -1,8 +1,8 @@
 # KAYNA PROPERTY MANAGEMENT SYSTEM
 
-**Current release: V1.0.26**
+**Current release: V1.0.27**
 
-This release combines Investment Memo & AI Consistency (V1.0.25.3) with Financial Stress Test & BEP (V1.0.26). Python is the source of financial calculations; Gemini Flash interprets the evidence and portfolio context; the Owner retains final decision authority.
+This release adds Probabilistic Underwriting & Model Governance on top of V1.0.26. It includes Monte Carlo sensitivity, multi-method valuation diagnostics, potential duplicate comparable detection, and explicit calibration limits. Python is the source of financial calculations; Gemini Flash interprets the evidence and portfolio context; the Owner retains final decision authority.
 
 # PFMS V1.0.25.2.1 — Data Editor Runtime Fix & AI Feasibility Co-Pilot
 
@@ -369,3 +369,12 @@ The RAB description box accepts either Markdown pipe tables (`|`) or a table cop
 
 
 V1.0.25.2.1 memperbaiki kompatibilitas tipe data seluruh editor Risiko, Pembanding dan RAB untuk data legacy/kolom kosong; tidak memigrasikan skema Google Sheets. Lihat `PFMS_V1.0.25.2.1_RELEASE_GUIDE.md`.
+
+
+## V1.0.27 — Probabilistic Underwriting & Model Governance
+
+- Add reproducible Monte Carlo simulation at auction limit and model bid ceiling using Owner-editable triangular distributions for exit, renovation overrun, holding period and reserve use.
+- Report P10/P50/P90 outputs, simulated result frequencies, and Spearman rank sensitivity drivers; frequencies are conditional on assumptions and are not calibrated real-world probabilities.
+- Add transparent valuation triangulation for comparable market, land + depreciated replacement cost with explicit reference land area/size elasticity, and NOI capitalization; no arbitrary weighted average and rental value is not treated as end-user sale value. Owner-entered ARV is kept separate from independent comparable evidence.
+- Add potential duplicate comparable detection that flags for Owner review without auto-deleting listings.
+- Defer Bayesian posterior, Kalman trend, conformal prediction and survival analysis until Kayna has structured local outcome/time-series data. See `docs/PROBABILISTIC_UNDERWRITING_AND_MODEL_GOVERNANCE_V1.0.27.md`.

@@ -8,6 +8,9 @@ from .liquidity import evaluate_funding
 from .risk_engine import summarize_risks
 from .feasibility import build_feasibility_scenarios
 from .stress_test import build_financial_stress_test
+from .probabilistic_engine import build_probabilistic_underwriting
+from .valuation_ensemble import build_valuation_ensemble
+from .comparable_quality import detect_potential_duplicate_comparables
 from .renovation_engine import rab_item_is_in_scope
 from .utils import to_float
 
@@ -135,6 +138,7 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         }
 
     market["comparable_pool_count"] = len(comparables)
+    market["potential_duplicates"] = detect_potential_duplicate_comparables(comparables)
     market["arv_condition_bucket"] = exit_condition
     market["arv_condition_comparable_count"] = int(to_float(market_condition_matched.get("valuation_comparable_count")))
     market["arv_condition_confidence"] = to_float(market_condition_matched.get("confidence"))
@@ -319,6 +323,13 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         extreme_holding_months=to_float(scenario_settings.get("extreme_holding_months", 18), 18),
         extreme_sale_discount_pct=to_float(scenario_settings.get("extreme_sale_discount_pct", 20), 20),
     )
+    probabilistic_analysis = build_probabilistic_underwriting(
+        limit, market, calculation_inputs, liquidity, tiers,
+        settings=scenario_settings.get("probabilistic", {}) or {},
+        minimum_roi_pct=to_float(rules.get("conditional_minimum_roi_pct", 15), 15),
+        go_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25), 25),
+    ) if limit > 0 else {"available": False, "status": "NO_BID_PRICE", "reason": "Nilai limit belum tersedia."}
+    valuation_ensemble = build_valuation_ensemble(market, prop, owner_valuation)
     return {
         "market": market,
         "at_limit": at_limit,
@@ -331,6 +342,8 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         "calculation_inputs": calculation_inputs,
         "feasibility_scenarios": feasibility_scenarios,
         "financial_stress_test": financial_stress_test,
+        "probabilistic_analysis": probabilistic_analysis,
+        "valuation_ensemble": valuation_ensemble,
         "mao": {
             "rule_of_thumb": mao_rule_of_thumb,
             "is_provisional": bool(market.get("valuation_is_provisional") or not costs.get("cost_estimates_reviewed", False)),

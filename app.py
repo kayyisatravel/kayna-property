@@ -1427,6 +1427,30 @@ elif page == "New Auction Analysis":
         with ov2:
             set_default("na_owner_arv", None); st.number_input("ARV setelah renovasi asumsi Owner (Rp)", min_value=0, step=5_000_000, value=st.session_state.na_owner_arv, key="na_owner_arv")
         set_default("na_owner_valuation_basis", ""); st.text_area("Dasar asumsi valuasi Owner (opsional)", key="na_owner_valuation_basis", height=70, placeholder="Contoh: 2 agen lokal, transaksi tetangga, pengalaman closing, kondisi renovasi target...")
+        with st.expander("Triangulasi valuasi tambahan — opsional dan harus memiliki sumber terpisah", expanded=False):
+            st.caption("Metode biaya dan pendapatan hanya aktif bila Owner memasukkan data serta sumbernya. Hasilnya merupakan cross-check, bukan otomatis dicampur ke ARV comparable.")
+            vx1, vx2, vx3 = st.columns(3)
+            with vx1:
+                set_default("na_owner_land_value_per_sqm", 0); st.number_input("Indikasi nilai tanah (Rp/m²)", min_value=0, step=100_000, key="na_owner_land_value_per_sqm")
+            with vx2:
+                set_default("na_owner_replacement_cost_per_sqm", 0); st.number_input("Biaya bangun baru (Rp/m²)", min_value=0, step=100_000, key="na_owner_replacement_cost_per_sqm")
+            with vx3:
+                set_default("na_owner_building_depreciation_pct", 20.0); st.number_input("Depresiasi bangunan (%)", min_value=0.0, max_value=100.0, step=2.5, key="na_owner_building_depreciation_pct")
+            lx1, lx2 = st.columns(2)
+            with lx1:
+                set_default("na_owner_land_reference_area_sqm", 0.0); st.number_input("Luas tanah referensi harga per m² (m²)", min_value=0.0, step=5.0, key="na_owner_land_reference_area_sqm", help="Luas bidang yang menjadi dasar unit rate tanah. Isi 0 bila belum diketahui; cross-check biaya tidak dihitung tanpa luas referensi.")
+            with lx2:
+                set_default("na_owner_land_size_elasticity_alpha", 0.8); st.number_input("Elastisitas ukuran tanah (α; 1 = linear)", min_value=0.5, max_value=1.0, step=0.05, key="na_owner_land_size_elasticity_alpha", help="Alpha di bawah 1 memberi kontribusi marginal lebih kecil pada tanah tambahan. Ini asumsi sensitivitas, bukan koefisien lokal terkalibrasi. Gunakan 1.0 bila unit rate memang berlaku linear untuk seluruh luas aktual.")
+            set_default("na_owner_cost_reference_basis", ""); st.text_input("Sumber nilai tanah/biaya bangunan", key="na_owner_cost_reference_basis", placeholder="Contoh: pembanding tanah LT 90 m², ZNT, penawaran kontraktor tanggal..., RAB aktual...")
+            st.markdown("**Cross-check berbasis pendapatan sewa (bila relevan)**")
+            ix1, ix2, ix3 = st.columns(3)
+            with ix1:
+                set_default("na_owner_monthly_market_rent", 0); st.number_input("Estimasi sewa pasar per bulan (Rp)", min_value=0, step=250_000, key="na_owner_monthly_market_rent")
+            with ix2:
+                set_default("na_owner_rental_operating_expense_pct", 25.0); st.number_input("Biaya operasi tahunan (% sewa bruto)", min_value=0.0, max_value=100.0, step=2.5, key="na_owner_rental_operating_expense_pct", help="Masukkan vacancy, perawatan, pajak/biaya pemilik dan biaya operasi yang relevan. Cap rate diterapkan pada NOI, bukan sewa bruto.")
+            with ix3:
+                set_default("na_owner_rental_cap_rate_pct", 5.0); st.number_input("Cap rate asumsi (%)", min_value=0.1, max_value=30.0, step=0.25, key="na_owner_rental_cap_rate_pct")
+            set_default("na_owner_rental_reference_basis", ""); st.text_input("Sumber data sewa, biaya operasi dan cap rate", key="na_owner_rental_reference_basis", placeholder="Contoh: kontrak sewa sekitar, biaya IPL/PBB/perawatan, data agen...")
         set_default("na_negotiation_discount", DEFAULT_RULES["negotiation_discount_pct"])
         set_default("na_quick_sale_discount", DEFAULT_RULES["quick_sale_discount_pct"])
         c1,c2 = st.columns(2)
@@ -1728,6 +1752,34 @@ elif page == "New Auction Analysis":
             set_default("na_extreme_sale_discount_pct", 20.0); st.number_input("Diskon harga jual skenario ekstrem (%)", min_value=0.0, max_value=70.0, step=5.0, key="na_extreme_sale_discount_pct")
         with stress_more3:
             set_default("na_extreme_holding_months", 18.0); st.number_input("Holding period skenario ekstrem (bulan)", min_value=3.0, max_value=60.0, step=1.0, key="na_extreme_holding_months")
+        sim_fixed_months = (
+            to_float(st.session_state.get("na_possession_months", 0))
+            + to_float(st.session_state.get("na_legal_delay_months", 0))
+            + to_float(st.session_state.get("na_renovation_months", 0))
+        )
+        sim_base_months = max(sim_fixed_months, sim_fixed_months + to_float(st.session_state.get("na_selling_months", 0)))
+        with st.expander("Simulasi probabilistik Monte Carlo — asumsi yang dapat diubah Owner", expanded=False):
+            st.caption("Model mengambil rentang exit dari market engine, lalu mensimulasikan variasi overrun renovasi, holding, dan pemakaian cadangan. Angka persentase adalah frekuensi dalam simulasi berdasarkan asumsi ini, bukan probabilitas empiris Kayna yang sudah terkalibrasi.")
+            mc1, mc2 = st.columns(2)
+            with mc1:
+                set_default("na_mc_iterations", 5000); st.selectbox("Jumlah iterasi", [1000, 5000, 10000, 20000], key="na_mc_iterations")
+                set_default("na_mc_seed", 20261201); st.number_input("Seed simulasi (agar dapat diulang)", min_value=0, max_value=2_147_483_647, step=1, key="na_mc_seed")
+                set_default("na_mc_overrun_min", 0.0); st.number_input("Overrun RAB minimum (%)", min_value=0.0, max_value=200.0, step=5.0, key="na_mc_overrun_min")
+                set_default("na_mc_overrun_mode", 10.0); st.number_input("Overrun RAB paling mungkin (%)", min_value=0.0, max_value=200.0, step=5.0, key="na_mc_overrun_mode")
+                set_default("na_mc_overrun_max", 40.0); st.number_input("Overrun RAB maksimum (%)", min_value=0.0, max_value=300.0, step=5.0, key="na_mc_overrun_max")
+            with mc2:
+                set_default("na_mc_holding_min", max(0.5, sim_fixed_months)); st.number_input("Holding minimum (bulan)", min_value=0.5, max_value=60.0, step=0.5, key="na_mc_holding_min")
+                set_default("na_mc_holding_mode", max(0.5, sim_base_months)); st.number_input("Holding paling mungkin (bulan)", min_value=0.5, max_value=60.0, step=0.5, key="na_mc_holding_mode")
+                set_default("na_mc_holding_max", max(float(st.session_state.get("na_stress_holding_months", 12)), float(st.session_state.get("na_extreme_holding_months", 18)), sim_base_months + 6)); st.number_input("Holding maksimum (bulan)", min_value=0.5, max_value=120.0, step=0.5, key="na_mc_holding_max")
+                st.caption("Rentang minimum–paling mungkin–maksimum akan diurutkan/ditertibkan oleh engine jika input berbalik.")
+            st.markdown("**Persentase cadangan yang mungkin benar-benar terpakai**")
+            ru1, ru2, ru3 = st.columns(3)
+            with ru1:
+                set_default("na_mc_reserve_use_min", 0.0); st.number_input("Minimum cadangan terpakai (%)", min_value=0.0, max_value=100.0, step=5.0, key="na_mc_reserve_use_min")
+            with ru2:
+                set_default("na_mc_reserve_use_mode", 25.0); st.number_input("Paling mungkin terpakai (%)", min_value=0.0, max_value=100.0, step=5.0, key="na_mc_reserve_use_mode")
+            with ru3:
+                set_default("na_mc_reserve_use_max", 100.0); st.number_input("Maksimum cadangan terpakai (%)", min_value=0.0, max_value=100.0, step=5.0, key="na_mc_reserve_use_max")
         renovation_total = renovation_item_total + to_float(st.session_state.na_renovation_extra)
         in_scope_rab_rows = [r for r in renovation_items if rab_item_is_in_scope(r)]
         unpriced_rab_rows = [r for r in in_scope_rab_rows if r.get("quantity") in (None, "") or to_float(r.get("quantity")) <= 0 or r.get("unit_cost") in (None, "")]
@@ -1855,7 +1907,21 @@ elif page == "New Auction Analysis":
         market_ai_signature_now = hashlib.sha256(safe_json({"subject": market_ai_subject_now, "comparables": market_ai_rows_now}).encode("utf-8")).hexdigest()
         has_current_ai_review = market_ai_signature_now in {st.session_state.get("na_market_ai_signature"), st.session_state.get("na_market_ai_applied_signature")}
         market_ai_assessment = st.session_state.get("na_market_ai_assessment") if has_current_ai_review else None
-        owner_valuation_data = {"fmv_as_is_estimate": to_float(st.session_state.get("na_owner_fmv_as_is")) or None, "arv_estimate": to_float(st.session_state.get("na_owner_arv")) or None, "basis": st.session_state.get("na_owner_valuation_basis", "")}
+        owner_valuation_data = {
+            "fmv_as_is_estimate": to_float(st.session_state.get("na_owner_fmv_as_is")) or None,
+            "arv_estimate": to_float(st.session_state.get("na_owner_arv")) or None,
+            "basis": st.session_state.get("na_owner_valuation_basis", ""),
+            "land_value_per_sqm": to_float(st.session_state.get("na_owner_land_value_per_sqm")),
+            "land_reference_area_sqm": to_float(st.session_state.get("na_owner_land_reference_area_sqm")),
+            "land_size_elasticity_alpha": to_float(st.session_state.get("na_owner_land_size_elasticity_alpha", 0.8)),
+            "replacement_cost_per_sqm": to_float(st.session_state.get("na_owner_replacement_cost_per_sqm")),
+            "building_depreciation_pct": to_float(st.session_state.get("na_owner_building_depreciation_pct", 20)),
+            "cost_reference_basis": st.session_state.get("na_owner_cost_reference_basis", ""),
+            "monthly_market_rent": to_float(st.session_state.get("na_owner_monthly_market_rent")),
+            "rental_operating_expense_pct": to_float(st.session_state.get("na_owner_rental_operating_expense_pct", 25)),
+            "rental_cap_rate_pct": to_float(st.session_state.get("na_owner_rental_cap_rate_pct", 5)),
+            "rental_reference_basis": st.session_state.get("na_owner_rental_reference_basis", ""),
+        }
         scenario_settings = {
             "stress_holding_months": st.session_state.get("na_stress_holding_months", 12),
             "stress_sale_discount_pct": st.session_state.get("na_stress_sale_discount_pct", 10),
@@ -1863,6 +1929,19 @@ elif page == "New Auction Analysis":
             "stress_extra_cost": st.session_state.get("na_stress_extra_cost", 0),
             "extreme_holding_months": st.session_state.get("na_extreme_holding_months", 18),
             "extreme_sale_discount_pct": st.session_state.get("na_extreme_sale_discount_pct", 20),
+            "probabilistic": {
+                "iterations": st.session_state.get("na_mc_iterations", 5000),
+                "seed": st.session_state.get("na_mc_seed", 20261201),
+                "renovation_overrun_min_pct": st.session_state.get("na_mc_overrun_min", 0),
+                "renovation_overrun_mode_pct": st.session_state.get("na_mc_overrun_mode", 10),
+                "renovation_overrun_max_pct": st.session_state.get("na_mc_overrun_max", 40),
+                "holding_min_months": st.session_state.get("na_mc_holding_min", max(0.5, sim_fixed_months)),
+                "holding_mode_months": st.session_state.get("na_mc_holding_mode", max(0.5, sim_base_months)),
+                "holding_max_months": st.session_state.get("na_mc_holding_max", max(18.0, sim_base_months + 6)),
+                "risk_reserve_use_min_pct": st.session_state.get("na_mc_reserve_use_min", 0),
+                "risk_reserve_use_mode_pct": st.session_state.get("na_mc_reserve_use_mode", 25),
+                "risk_reserve_use_max_pct": st.session_state.get("na_mc_reserve_use_max", 100),
+            },
         }
         inputs = {"property": property_data, "survey": survey_data, "legal": legal_data, "costs": costs_data, "comparables": comp_data, "risk_register": risk_data, "risk_reviewed": risk_reviewed, "market_ai_assessment": market_ai_assessment, "owner_valuation": owner_valuation_data, "scenario_settings": scenario_settings}
         result = run_underwriting(inputs, liquidity, rules)
@@ -2112,6 +2191,19 @@ elif page == "New Auction Analysis":
         if mkt.get("secondary_only"):
             with st.expander("Referensi sekunder — tidak dicampur sebagai harga tunai", expanded=False):
                 st.dataframe(pd.DataFrame(mkt["secondary_only"]), use_container_width=True, hide_index=True)
+        potential_dupes = mkt.get("potential_duplicates") or []
+        if potential_dupes:
+            with st.expander("Peringatan: kandidat listing duplikat — perlu verifikasi Owner", expanded=True):
+                st.warning("Sistem menemukan pasangan listing yang mungkin merupakan rumah fisik yang sama pada portal/agen berbeda. Data tidak dihapus otomatis; periksa foto, alamat, nomor rumah, ukuran dan agen sebelum memakai semuanya sebagai pembanding terpisah.")
+                st.dataframe(pd.DataFrame([{ "Baris A": x.get("row_a"), "Listing A": x.get("name_a"), "Baris B": x.get("row_b"), "Listing B": x.get("name_b"), "Alasan": "; ".join(x.get("reasons") or []) } for x in potential_dupes]), use_container_width=True, hide_index=True)
+        valuation_crosscheck = snap.get("valuation_ensemble") or {}
+        with st.expander("Triangulasi valuasi multi-metode", expanded=False):
+            methods = valuation_crosscheck.get("methods") or []
+            if methods:
+                st.dataframe(pd.DataFrame([{ "Metode": x.get("method"), "Nilai indikatif": x.get("value"), "Sumber / dasar": x.get("source_note"), "Catatan": x.get("warning", "") } for x in methods]), use_container_width=True, hide_index=True, column_config={"Nilai indikatif": st.column_config.NumberColumn(format="Rp %.0f")})
+                st.caption(f"Status cross-check: {valuation_crosscheck.get('status')}. Median cross-check: {idr(valuation_crosscheck.get('crosscheck_median')) if valuation_crosscheck.get('crosscheck_median') else 'belum tersedia'}; dispersi: {f'{valuation_crosscheck.get('dispersion_pct'):.1f}%' if valuation_crosscheck.get('dispersion_pct') is not None else 'belum dapat dihitung'}. Nilai cross-check tidak otomatis menggantikan ARV comparable.")
+            else:
+                st.info("Belum ada metode valuasi independen tambahan. Ini normal bila data nilai tanah, biaya bangun, atau sewa belum tersedia.")
         st.markdown("### Rincian total modal pada nilai limit")
         cost_rows = [
             {"Kelompok": "Akuisisi", "Komponen": "Harga bid / nilai limit", "Nilai": at.get("bid_price")},
@@ -2239,6 +2331,40 @@ elif page == "New Auction Analysis":
             st.caption("Break-even adalah titik impas matematis berdasarkan asumsi model, bukan jaminan likuidasi pada harga tersebut. Maximum holding adalah perkiraan waktu sampai ROI turun ke ambang minimum; hasilnya sensitif terhadap biaya modal bulanan, keterlambatan dan exit price.")
         else:
             st.info(stress.get("reason") or "BEP belum tersedia karena harga bid atau nilai exit belum cukup untuk dihitung.")
+        mc = snap.get("probabilistic_analysis") or {}
+        st.markdown("### Analisis Probabilistik — Monte Carlo")
+        if mc.get("available") and (mc.get("at_auction_limit") or {}).get("available"):
+            mc_limit = mc["at_auction_limit"]
+            mc_stats = mc_limit.get("net_profit_stats") or {}
+            mc_roi = mc_limit.get("roi_stats_pct") or {}
+            p1, p2, p3, p4 = st.columns(4)
+            p1.metric("Rata-rata profit simulasi", idr(mc_stats.get("mean")))
+            p2.metric("ROI median simulasi", f"{to_float(mc_roi.get('p50')):.1f}%" if mc_roi.get("p50") is not None else "—")
+            p3.metric("Frekuensi ROI ≥ minimum", f"{to_float(mc_limit.get('simulated_frequency_roi_at_least_minimum_pct')):.1f}%")
+            p4.metric("Frekuensi rugi", f"{to_float(mc_limit.get('simulated_frequency_loss_pct')):.1f}%")
+            mc_rows = [{"Indikator": "Exit price P10 / P50 / P90", "Hasil": " / ".join(idr(mc_limit.get('exit_price_stats', {}).get(k)) for k in ('p10','p50','p90'))},
+                       {"Indikator": "Profit P10 / P50 / P90", "Hasil": " / ".join(idr(mc_stats.get(k)) for k in ('p10','p50','p90'))},
+                       {"Indikator": "ROI P10 / P50 / P90", "Hasil": " / ".join(f"{to_float(mc_roi.get(k)):.1f}%" if mc_roi.get(k) is not None else "—" for k in ('p10','p50','p90'))},
+                       {"Indikator": "Frekuensi ROI ≥ GO", "Hasil": f"{to_float(mc_limit.get('simulated_frequency_roi_at_least_go_pct')):.1f}%"},
+                       {"Indikator": "Frekuensi kekurangan kas", "Hasil": f"{to_float(mc_limit.get('simulated_frequency_cash_shortfall_pct')):.1f}%" if mc_limit.get('simulated_frequency_cash_shortfall_pct') is not None else "Kas tersedia belum diketahui"},
+                       {"Indikator": "Holding P10 / P50 / P90 (bulan)", "Hasil": " / ".join(f"{to_float(mc_limit.get('holding_months_stats', {}).get(k)):.1f}" if mc_limit.get('holding_months_stats', {}).get(k) is not None else "—" for k in ('p10','p50','p90'))}]
+            st.dataframe(pd.DataFrame(mc_rows), use_container_width=True, hide_index=True)
+            driver_rows = mc_limit.get("roi_driver_rank_correlations") or []
+            if driver_rows:
+                st.markdown("**Faktor yang paling memengaruhi ROI dalam simulasi (Spearman rank correlation)**")
+                st.dataframe(pd.DataFrame([{
+                    "Faktor": row.get("driver"),
+                    "Korelasi dengan ROI": row.get("spearman_rho_with_roi"),
+                    "Arah": row.get("direction"),
+                } for row in driver_rows]), use_container_width=True, hide_index=True)
+                st.caption("Nilai mendekati +1 berarti faktor bergerak searah dengan ROI; mendekati -1 berlawanan arah. Ini sensitivitas dari simulasi, bukan hubungan kausal atau hasil historis.")
+            if mc.get("at_model_bid_ceiling") and mc["at_model_bid_ceiling"].get("available"):
+                ceiling_mc = mc["at_model_bid_ceiling"]
+                st.caption(f"Pada model bid ceiling {idr(ceiling_mc.get('bid_price'))}: frekuensi ROI ≥ minimum {to_float(ceiling_mc.get('simulated_frequency_roi_at_least_minimum_pct')):.1f}%; frekuensi rugi {to_float(ceiling_mc.get('simulated_frequency_loss_pct')):.1f}%; frekuensi kekurangan kas {to_float(ceiling_mc.get('simulated_frequency_cash_shortfall_pct')):.1f}%.")
+            st.warning(mc_limit.get("interpretation_warning", "Hasil adalah simulasi bersyarat pada asumsi, bukan probabilitas empiris."))
+            st.caption(f"{mc.get('iterations', 0):,} iterasi · seed {mc.get('seed')} · distribusi triangular · nilai simulasi dapat direproduksi dari seed yang sama. Korelasi diasumsikan melalui shared stress factors, belum diestimasi dari data historis Kayna.")
+        else:
+            st.info((mc.get("at_auction_limit") or {}).get("reason") or mc.get("reason") or "Monte Carlo belum tersedia karena nilai exit belum tersedia.")
         st.markdown("### AI Feasibility Co-Pilot (Gemini Flash)")
         st.caption("Gemini menginterpretasikan hasil Python, menyoroti blind spot, membandingkan skenario, dan menyusun opsi Owner. Gemini tidak menjadi sumber angka dan tidak mengambil keputusan akhir.")
         if st.session_state.get("ai_feasibility_error"):
