@@ -116,9 +116,9 @@ def test_step_navigation_clamps_step_number_to_valid_range():
     assert persist_analysis_step_state(state, -3) == 1
 
 
-def test_release_version_is_1026_and_column_layouts_do_not_exceed_four():
+def test_release_version_is_1028_and_column_layouts_do_not_exceed_four():
     config_text = Path("config.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "1.0.27"' in config_text
+    assert 'APP_VERSION = "1.0.28"' in config_text
     tree = ast.parse(_app_source())
     oversized = []
     for node in ast.walk(tree):

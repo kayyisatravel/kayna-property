@@ -1,16 +1,16 @@
 # KAYNA PROPERTY MANAGEMENT SYSTEM
 
-**Current release: V1.0.27**
+**Current release: V1.0.28**
 
-This release adds Probabilistic Underwriting & Model Governance on top of V1.0.26. It includes Monte Carlo sensitivity, multi-method valuation diagnostics, potential duplicate comparable detection, and explicit calibration limits. Python is the source of financial calculations; Gemini Flash interprets the evidence and portfolio context; the Owner retains final decision authority.
+This release adds Buyer-Aware Exit Intelligence on top of V1.0.27. It reuses the existing coordinates, comparable editor (recommended up to 10 unique listings), survey notes and photos; adds one optional location/facilities note; and produces AS-IS and AFTER-REPAIR exit scenarios (Fast/Base/Optimistic), each with strategy-specific financial references and Monte Carlo at the auction limit. Python remains the numeric source of truth; Gemini Flash interprets local positioning, buyer segments and substitutes; the Owner retains final decision authority.
 
-# PFMS V1.0.25.2.1 — Data Editor Runtime Fix & AI Feasibility Co-Pilot
+# PFMS V1.0.28 — Buyer-Aware Exit Intelligence
 
 PFMS menyusun studi kelayakan properti lelang dengan tiga peran: Python menghitung biaya/ROI/MAO/skenario secara deterministik; Gemini Flash bertindak sebagai Analis Senior yang menafsirkan trade-off, risiko, blind spot dan opsi; Owner tetap mengambil keputusan final. Status referensi model, Bid Readiness, dan keputusan Owner ditampilkan terpisah.
 
 Data pasar yang terbatas, akses interior yang belum tersedia, RAB yang belum terukur, atau dana yang baru akan tersedia dapat dimasukkan sebagai asumsi/allowance dan diuji melalui skenario. Angka provisional diberi label; data tidak disamarkan menjadi fakta terverifikasi. Tanpa dasar exit value yang defensible, sistem tidak akan mengarang ROI/MAO. Lihat `docs/AI_FEASIBILITY_COPILOT_V1.0.25.2.md` dan `docs/KAYNA_FLIP_UNDERWRITING_POLICY_V1.0.25.2.md`.
 
-Source mempertahankan alur analisis berurutan, automatic ranking V1.0.25, histori dan skema Google Sheets. V1.0.26 Auction Lifecycle dan V1.0.27 deteksi objek sama/Lot Code berbeda belum termasuk.
+Source mempertahankan alur empat langkah, automatic ranking V1.0.25, histori dan skema Google Sheets. V1.0.26 adalah Financial Stress Test & BEP dan V1.0.27 adalah Probabilistic Underwriting; fitur Auction Lifecycle dan Same-Property/Relist belum termasuk.
 
 # PFMS V1.0.24 — Runtime Stability & Sequential Auction Analysis
 
@@ -378,3 +378,13 @@ V1.0.25.2.1 memperbaiki kompatibilitas tipe data seluruh editor Risiko, Pembandi
 - Add transparent valuation triangulation for comparable market, land + depreciated replacement cost with explicit reference land area/size elasticity, and NOI capitalization; no arbitrary weighted average and rental value is not treated as end-user sale value. Owner-entered ARV is kept separate from independent comparable evidence.
 - Add potential duplicate comparable detection that flags for Owner review without auto-deleting listings.
 - Defer Bayesian posterior, Kalman trend, conformal prediction and survival analysis until Kayna has structured local outcome/time-series data. See `docs/PROBABILISTIC_UNDERWRITING_AND_MODEL_GOVERNANCE_V1.0.27.md`.
+
+
+## V1.0.28 — Buyer-Aware Exit Intelligence
+
+- Reuse the existing property coordinates, comparable editor, survey notes and photos. Owner provides only one additional optional location/facilities/environment note. The comparable table is intended for around 10 unique nearby listings; duplicates remain subject to Owner review.
+- Add two exit strategies: AS-IS and AFTER REPAIR. Each has Fast, Base and Optimistic cases with Python-calculated closing-price indications, marketing-time assumptions, total holding, renovation budget, net profit and all-in Project ROI.
+- Add strategy-specific bid references, BEP/stress-test outputs and Monte Carlo simulation at the auction limit for both strategies. Monte Carlo remains conditional on entered distributions; it does not validate the underlying ARV.
+- Gemini interprets market positioning, plausible buyers, substitute choices and strategy trade-offs from Owner notes and comparable evidence. It may not invent facility distances, local demographics, buyer affordability or closing prices.
+- Time-to-sell is initially a planning assumption derived from the existing Owner selling-months input; it is not an empirically calibrated Days-on-Market forecast.
+- No Google Sheets header/schema change and no new third-party dependency. See `PFMS_V1.0.28_RELEASE_GUIDE.md`.

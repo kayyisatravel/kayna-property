@@ -1119,8 +1119,17 @@ elif page == "New Auction Analysis":
         set_default("na_owner_assessed_structure_safe", False); st.checkbox("Menurut penilaian visual Owner, struktur tampak aman meski belum diperiksa teknis", key="na_owner_assessed_structure_safe", help="Mencatat asumsi Owner, bukan pengganti inspeksi teknik. Sistem tetap mempertahankan buffer risiko.")
         set_default("na_structure_assessment_notes", ""); st.text_input("Dasar penilaian Owner (contoh: bangunan 3 tahun, tidak tampak retak mayor)", key="na_structure_assessment_notes")
         set_default("na_interior_inspected", False); st.checkbox("Interior sudah diperiksa", key="na_interior_inspected")
-        set_default("na_facade_manual", st.session_state.get("na_facade_ai", "")); st.text_area("Deskripsi fasad (hasil AI dapat diedit)", key="na_facade_manual", height=90)
-        set_default("na_survey_notes", ""); st.text_area("Catatan survei, penghuni, RT/tetangga, utilitas, banjir, struktur", key="na_survey_notes", height=100)
+        set_default("na_facade_manual", st.session_state.get("na_facade_ai", "")); st.text_area("Kondisi bangunan yang terlihat / deskripsi fasad (hasil AI dapat diedit)", key="na_facade_manual", height=90)
+        set_default("na_survey_notes", ""); st.text_area("Catatan kondisi objek dan survei (penghuni, interior, utilitas, banjir, struktur)", key="na_survey_notes", height=100)
+        with st.expander("Informasi lokasi & fasilitas sekitar (opsional — cukup poin penting)", expanded=False):
+            set_default("na_location_context", "")
+            st.text_area(
+                "Fasilitas, akses, karakter lingkungan, dan hambatan sekitar",
+                key="na_location_context",
+                height=125,
+                placeholder="Contoh: tier/kategori kawasan; akses jalan dan waktu tempuh aktual; sekolah/pasar/rumah sakit/stasiun; kondisi lingkungan; titik macet/banjir; area pembatas; proyek infrastruktur yang statusnya sudah diverifikasi. Sertakan sumber/tanggal bila ada.",
+                help="Tidak perlu membuat laporan panjang. 5–10 poin faktual sudah cukup. Bedakan pengamatan Owner dengan informasi yang belum diverifikasi.",
+            )
         set_default("na_fatal_security_threat", False); st.checkbox("Ada ancaman keamanan/perlawanan fisik yang telah diverifikasi dan tidak dapat diterima (HARD STOP)", key="na_fatal_security_threat")
         st.markdown("### Risk register dan mitigasi")
         st.caption("Pilih risiko yang relevan; sistem mengisi deskripsi, skor awal, mitigasi dan cadangan indikatif. Anda tetap dapat mengubah seluruh nilai. Cadangan risiko menambah kebutuhan kas, bukan biaya profit sampai benar-benar terpakai.")
@@ -1188,7 +1197,7 @@ elif page == "New Auction Analysis":
 
     if active_step == 3:
         st.subheader("Data pembanding harga pasar")
-        st.caption("Masukkan listing rumah yang benar-benar dapat ditelusuri. Satu listing = satu baris. Gemini membantu membaca narasi, tetapi tidak boleh mengarang harga, ukuran, URL, maupun tanggal.")
+        st.caption("Masukkan sekitar 10 listing unik yang paling relevan di sekitar objek. Satu rumah fisik = satu listing utama, meskipun dipasang di beberapa portal. Gemini membantu membaca konteks; angka, ukuran, URL, dan tanggal tetap harus dapat ditelusuri.")
         st.info("Tanggal publikasi iklan tidak wajib tersedia. **Tanggal ditemukan** adalah tanggal Anda mengumpulkan atau mencatat listing di PFMS. URL harus mengarah ke iklan rumah tertentu, bukan halaman pencarian atau daftar kategori.")
         set_default("na_comparable_paste", "")
         paste = st.text_area(
@@ -1867,7 +1876,7 @@ elif page == "New Auction Analysis":
             "risk_adjusted_ceiling": st.session_state.na_risk_ceiling, "npoptkp_eligible": st.session_state.na_npoptkp_eligible,
             "fatal_access_or_environment_confirmed": bool(st.session_state.get("na_fatal_access_environment", False)),
         }
-        survey_data = {"survey_status": st.session_state.na_survey_status, "occupancy_status": st.session_state.na_survey_status, "survey_date": st.session_state.na_survey_date, "possession_cost": st.session_state.na_possession_cost, "possession_risk_reserve": st.session_state.na_possession_risk_reserve, "possession_months": st.session_state.na_possession_months, "road_width_m": st.session_state.na_road_width, "access": st.session_state.na_access, "physical_condition": st.session_state.na_physical_condition, "structure_verified_safe": bool(st.session_state.get("na_structure_verified_safe", False)), "owner_assessed_structure_safe": bool(st.session_state.get("na_owner_assessed_structure_safe", False)), "building_age_years": st.session_state.get("na_building_age_years"), "structure_assessment_notes": st.session_state.get("na_structure_assessment_notes", ""), "interior_inspected": st.session_state.na_interior_inspected, "fatal_security_threat_confirmed": bool(st.session_state.get("na_fatal_security_threat", False)), "possession_plan_confirmed": bool(st.session_state.get("na_possession_plan_confirmed", False)), "facade_description": st.session_state.na_facade_manual, "survey_notes": st.session_state.na_survey_notes}
+        survey_data = {"survey_status": st.session_state.na_survey_status, "occupancy_status": st.session_state.na_survey_status, "survey_date": st.session_state.na_survey_date, "possession_cost": st.session_state.na_possession_cost, "possession_risk_reserve": st.session_state.na_possession_risk_reserve, "possession_months": st.session_state.na_possession_months, "road_width_m": st.session_state.na_road_width, "access": st.session_state.na_access, "physical_condition": st.session_state.na_physical_condition, "structure_verified_safe": bool(st.session_state.get("na_structure_verified_safe", False)), "owner_assessed_structure_safe": bool(st.session_state.get("na_owner_assessed_structure_safe", False)), "building_age_years": st.session_state.get("na_building_age_years"), "structure_assessment_notes": st.session_state.get("na_structure_assessment_notes", ""), "interior_inspected": st.session_state.na_interior_inspected, "fatal_security_threat_confirmed": bool(st.session_state.get("na_fatal_security_threat", False)), "possession_plan_confirmed": bool(st.session_state.get("na_possession_plan_confirmed", False)), "facade_description": st.session_state.na_facade_manual, "survey_notes": st.session_state.na_survey_notes, "location_context": st.session_state.get("na_location_context", "")}
         legal_data = {"identity_verified": bool(st.session_state.na_legal_verified or st.session_state.get("na_skpt_verified", False)), "skpt_verified": bool(st.session_state.get("na_skpt_verified", False)), "skpt_notes": st.session_state.get("na_skpt_notes", ""), "original_certificate_status": st.session_state.get("na_original_certificate_status", "Belum diverifikasi"), "dispute_detected": st.session_state.na_dispute, "fatal_legal_issue_confirmed": bool(st.session_state.get("na_fatal_legal_confirmed", False)), "tax_rules_verified": st.session_state.na_tax_verified, "tax_region": st.session_state.na_tax_region, "tax_rule_source_url": st.session_state.na_tax_rule_source}
         renovation_items_data = [r for r in st.session_state.get("na_renovation_items_current", []) if str(r.get("work_item") or "").strip()]
         renovation_item_total = sum(max(0, to_float(r.get("quantity"))) * max(0, to_float(r.get("unit_cost"))) for r in renovation_items_data if rab_item_is_in_scope(r))
@@ -2296,6 +2305,53 @@ elif page == "New Auction Analysis":
                 "Profit bersih": st.column_config.NumberColumn(format="Rp %.0f"),
             })
         st.caption("Skenario cepat/moderat/tekanan adalah simulasi deterministik dari input Owner dan hasil pasar yang tersedia. Angka bukan forecast terjamin; ubah asumsi holding, harga exit, allowance, dan biaya untuk menguji sensitivitas.")
+        buyer_exit = snap.get("buyer_exit_analysis") or {}
+        st.markdown("### Strategi Exit Berbasis Kondisi Pembeli")
+        st.caption("PFMS membandingkan penjualan apa adanya dan setelah renovasi sesuai RAB. Harga mengikuti indikasi pasar yang cocok dengan kondisi exit; waktu pemasaran adalah asumsi perencanaan dari input Owner, bukan statistik Days on Market lokal.")
+        for strategy_key in ("as_is", "after_repair"):
+            strategy = buyer_exit.get(strategy_key) or {}
+            st.markdown(f"**{strategy.get('strategy', 'Strategi exit')}**")
+            if strategy.get("available"):
+                evidence_label = "PROVISIONAL / ASUMSI OWNER" if strategy.get("provisional") else "Bukti kondisi-terpadan tervalidasi"
+                st.caption(f"Basis: {evidence_label} · {strategy.get('comparable_count', 0)} pembanding · indeks bukti {to_float(strategy.get('confidence')):.1f}/100. Nilai ini tidak setara appraisal atau harga transaksi terverifikasi.")
+                strategy_rows = []
+                for row in strategy.get("scenarios", []):
+                    if not row.get("available"):
+                        continue
+                    strategy_rows.append({
+                        "Skenario": row.get("scenario"),
+                        "Harga closing indikatif": row.get("exit_price"),
+                        "Waktu pemasaran asumsi (bln)": row.get("marketing_months_assumption"),
+                        "Total holding (bln)": row.get("total_holding_months"),
+                        "Biaya renovasi": row.get("renovation_budget"),
+                        "Profit bersih": row.get("net_profit"),
+                        "ROI all-in": f"{to_float(row.get('roi_pct')):.1f}%" if row.get("roi_pct") is not None else "—",
+                    })
+                if strategy_rows:
+                    st.dataframe(pd.DataFrame(strategy_rows), use_container_width=True, hide_index=True, column_config={
+                        "Harga closing indikatif": st.column_config.NumberColumn(format="Rp %.0f"),
+                        "Biaya renovasi": st.column_config.NumberColumn(format="Rp %.0f"),
+                        "Profit bersih": st.column_config.NumberColumn(format="Rp %.0f"),
+                    })
+                st.caption(strategy.get("time_to_sell_basis", "Durasi pemasaran merupakan asumsi perencanaan."))
+                bid_ref = strategy.get("bid_reference") or {}
+                stress_ref = strategy.get("financial_stress_test") or {}
+                mc_ref = strategy.get("monte_carlo_at_auction_limit") or {}
+                mc_roi_ref = mc_ref.get("roi_stats_pct") or {}
+                if bid_ref or stress_ref.get("available") or mc_ref.get("available"):
+                    st.caption(
+                        f"Referensi bid strategi ini — MAO ROI minimum: {idr(bid_ref.get('max_bid_roi_floor'))}; "
+                        f"ceiling GO: {idr(bid_ref.get('go_bid_roi_floor'))}; "
+                        f"BEP: {idr(stress_ref.get('break_even_exit_price'))}; "
+                        f"Monte Carlo P50 ROI: {to_float(mc_roi_ref.get('p50')):.1f}%" if mc_roi_ref.get("p50") is not None else
+                        f"Referensi bid strategi ini — MAO ROI minimum: {idr(bid_ref.get('max_bid_roi_floor'))}; ceiling GO: {idr(bid_ref.get('go_bid_roi_floor'))}; BEP: {idr(stress_ref.get('break_even_exit_price'))}; Monte Carlo belum tersedia."
+                    )
+            else:
+                st.info(strategy.get("reason", "Belum ada indikasi nilai untuk strategi ini."))
+        if buyer_exit.get("important_limitations"):
+            with st.expander("Batasan strategi exit dan asumsi waktu", expanded=False):
+                for limitation in buyer_exit.get("important_limitations", []):
+                    st.write(f"• {limitation}")
         stress = snap.get("financial_stress_test") or {}
         st.markdown("### Financial Stress Test & Break-Even Point")
         if stress.get("available"):
@@ -2391,8 +2447,20 @@ elif page == "New Auction Analysis":
                 st.write(brief.get("executive_summary", ""))
                 st.markdown("**Kelayakan finansial**")
                 st.write(brief.get("financial_assessment", ""))
+                for label, key in [("Positioning lokasi", "location_positioning"), ("Segmentasi calon pembeli", "buyer_segments"), ("Alternatif / substitusi pembeli", "substitution_analysis")]:
+                    value = brief.get(key)
+                    if value:
+                        st.markdown(f"**{label}**")
+                        if isinstance(value, list):
+                            for item in value:
+                                st.write("•", item)
+                        else:
+                            st.write(value)
                 st.markdown("**Pasar dan valuasi**")
                 st.write(brief.get("market_assessment", ""))
+                if brief.get("exit_strategy_recommendation"):
+                    st.markdown("**Rekomendasi strategi exit**")
+                    st.write(brief.get("exit_strategy_recommendation"))
                 st.markdown("**Eksekusi dan operasional**")
                 st.write(brief.get("execution_assessment", ""))
                 for label, key in [("Skenario", "scenario_assessment"), ("Kekuatan", "strengths"), ("Penggerak nilai", "value_drivers"), ("Risiko utama", "key_risks"), ("Mitigasi yang disarankan", "mitigations"), ("Asumsi yang perlu dikonfirmasi", "assumptions_to_validate"), ("Pilihan Owner", "owner_options")]:

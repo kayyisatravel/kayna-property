@@ -803,7 +803,7 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
     # URLs and listing labels are user-provided inputs and are not independently
     # verified by the language model.
     comparable_rows = []
-    for row in list(market.get("valid") or [])[:15]:
+    for row in list(market.get("valid") or [])[:10]:
         observation = {key: row.get(key) for key in (
             "name", "address", "price", "negotiated_price", "price_type",
             "land_area", "building_area", "condition", "source_platforms",
@@ -827,6 +827,14 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
             "limit_price_per_sqm_building": round(to_float((snapshot.get("property") or {}).get("auction_limit")) / to_float((snapshot.get("property") or {}).get("building_area"))) if to_float((snapshot.get("property") or {}).get("building_area")) > 0 else None,
         },
         "survey": snapshot.get("survey", {}),
+        "buyer_location_intelligence": {
+            "latitude": (snapshot.get("property") or {}).get("latitude"),
+            "longitude": (snapshot.get("property") or {}).get("longitude"),
+            "owner_location_facilities_environment_notes": (snapshot.get("survey") or {}).get("location_context", ""),
+            "visible_building_condition_notes": (snapshot.get("survey") or {}).get("facade_description", ""),
+            "additional_owner_survey_notes": (snapshot.get("survey") or {}).get("survey_notes", ""),
+            "buyer_aware_exit_scenarios_python": snapshot.get("buyer_exit_analysis", {}),
+        },
         "legal": snapshot.get("legal", {}),
         "owner_valuation": snapshot.get("owner_valuation", {}),
         "market": {
@@ -895,6 +903,9 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
         "Jelaskan bahwa status referensi sistem bukan keputusan Owner dan Bid Readiness berbeda dari daya tarik investasi. "
         "Jika SKPT/KPKNL ditandai sudah diperiksa, perlakukan sebagai verifikasi yang dinyatakan Owner, namun jangan "
         "menyimpulkan jaminan absolut tidak ada gugatan. Jangan mendorong bidding jika hard stop yang telah dikonfirmasi. "
+        "Untuk Buyer-Aware Exit Intelligence: nilai positioning kawasan berdasarkan catatan lokasi Owner dan listing yang benar-benar tersedia. Bedakan klaim Owner, fakta dengan sumber, dan hipotesis. Identifikasi 2–4 buyer segment yang masuk akal, kebutuhan dan trade-off mereka. Bandingkan alternatif/substitusi hanya jika ada data listing atau lokasi yang mendukung; jangan mengarang akses, waktu tempuh, pendapatan, demografi, atau preferensi pembeli.\n"
+        "Tinjau buyer_aware_exit_scenarios_python untuk enam skenario AS-IS dan AFTER REPAIR. Harga dan durasi Python adalah sumber angka otoritatif; jangan membuat angka baru atau menukar label. Jika data FMV as-is/ARV tidak tersedia, katakan belum tersedia. Waktu pemasaran merupakan asumsi Owner, bukan statistik Days on Market empiris.\n"
+        "Jangan menyimpulkan rumah di lokasi pinggiran bernilai tinggi hanya karena LT/LB lebih besar. Uji daya saing terhadap pilihan pembeli, kelas/tier kawasan, fasilitas, hambatan akses, dan batas harga yang terlihat pada listing. Jelaskan bila data substitusi tidak tersedia.\n"
         "Bahasa Indonesia yang jelas, ringkas tetapi bernas, seperti memo analis senior.\n\nDATA JSON:\n"
         + json.dumps(compact, ensure_ascii=False, default=str)
     )
@@ -902,7 +913,11 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
     class FeasibilityBrief(BaseModel):
         executive_summary: str
         financial_assessment: str
+        location_positioning: str = ""
+        buyer_segments: list[str] = Field(default_factory=list)
+        substitution_analysis: str = ""
         market_assessment: str
+        exit_strategy_recommendation: str = ""
         execution_assessment: str
         scenario_assessment: list[str] = Field(default_factory=list)
         strengths: list[str] = Field(default_factory=list)

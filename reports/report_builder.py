@@ -334,6 +334,37 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
         lines.append("Kandidat duplikat tidak dihapus otomatis. Owner perlu memeriksa apakah listing berasal dari rumah fisik yang sama.")
         lines.append("")
 
+    buyer_exit = snapshot.get("buyer_exit_analysis") if isinstance(snapshot.get("buyer_exit_analysis"), dict) else {}
+    if buyer_exit:
+        lines += [
+            "### Strategi Exit Berbasis Kondisi Pembeli",
+            "Harga merupakan indikasi untuk kondisi exit yang sesuai. Waktu pemasaran adalah asumsi perencanaan dari input Owner, bukan statistik Days on Market lokal. Nilai uang pada tabel dalam Rp juta.",
+            "| Strategi / Exit | Harga jt | Jual bln | Hold bln | RAB jt | Profit jt | ROI |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        strategy_ref_rows = []
+        for strategy_key, strategy_label in (("as_is", "AS-IS"), ("after_repair", "REPAIR")):
+            strategy = buyer_exit.get(strategy_key) or {}
+            for row in strategy.get("scenarios", []):
+                if row.get("available"):
+                    scenario_label = {"FAST": "CEPAT", "BASE": "DASAR", "OPTIMISTIC": "OPT"}.get(str(row.get("scenario_id") or ""), str(row.get("scenario_id") or "—"))
+                    strategy_exit_label = f"{strategy_label}/{scenario_label}"
+                    lines.append(f"| {strategy_exit_label} | {_rp_juta(row.get('exit_price'))} | {to_float(row.get('marketing_months_assumption')):.1f} | {to_float(row.get('total_holding_months')):.1f} | {_rp_juta(row.get('renovation_budget'))} | {_rp_juta(row.get('net_profit'))} | {pct(row.get('roi_pct'))} |")
+            bid_ref = strategy.get("bid_reference") or {}
+            stress_ref = strategy.get("financial_stress_test") or {}
+            mc_ref = strategy.get("monte_carlo_at_auction_limit") or {}
+            roi_ref = mc_ref.get("roi_stats_pct") or {}
+            strategy_ref_rows.append(f"| {strategy_label} | {_rp_juta(bid_ref.get('max_bid_roi_floor'))} | {_rp_juta(bid_ref.get('go_bid_roi_floor'))} | {_rp_juta(stress_ref.get('break_even_exit_price'))} | {pct(roi_ref.get('p50')) if roi_ref.get('p50') is not None else '—'} | {pct(mc_ref.get('simulated_frequency_loss_pct')) if mc_ref.get('simulated_frequency_loss_pct') is not None else '—'} |")
+        lines += [
+            "",
+            "| Strategi | MAO jt | GO jt | BEP jt | MC P50 ROI | MC rugi |",
+            "|---|---:|---:|---:|---:|---:|",
+            *strategy_ref_rows,
+            "CEPAT/DASAR/OPT adalah tiga skenario. Waktu jual diturunkan dari selling_months Owner (70% / 100% / minimal 150% atau +2 bulan); ini asumsi perencanaan, bukan histori closing lokal.",
+            "AS-IS tanpa RAB renovasi; REPAIR menggunakan RAB, allowance, contingency, dan cadangan kondisi sesuai input. Biaya penguasaan, legal, pemasaran, holding, dan cadangan risiko tetap dipertahankan sesuai input.",
+            "",
+        ]
+
     lines += [""]
     lines += _matrix_markdown("4. Rincian Total Modal per Level Bidding", scenarios, _capital_matrix(scenarios))
     lines += ["", "Nilai modal merinci biaya dari harga bid hingga tahap pra-penjualan. Biaya penjualan belum dimasukkan ke total modal pra-penjualan.", ""]
@@ -437,8 +468,10 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
     brief = snapshot.get("ai_feasibility_brief") if isinstance(snapshot.get("ai_feasibility_brief"), dict) else {}
     if brief:
         lines += ["", "## 12. Pertimbangan Analis Senior — AI Feasibility Co-Pilot", str(brief.get("executive_summary") or "")]
-        for label, key in (("Kelayakan finansial", "financial_assessment"), ("Pasar dan valuasi", "market_assessment"), ("Eksekusi", "execution_assessment")):
+        for label, key in (("Kelayakan finansial", "financial_assessment"), ("Positioning lokasi", "location_positioning"), ("Alternatif / substitusi pembeli", "substitution_analysis"), ("Pasar dan valuasi", "market_assessment"), ("Rekomendasi strategi exit", "exit_strategy_recommendation"), ("Eksekusi", "execution_assessment")):
             if brief.get(key): lines += [f"### {label}", str(brief[key])]
+        if brief.get("buyer_segments"):
+            lines += ["### Segmentasi calon pembeli"] + [f"- {value}" for value in brief.get("buyer_segments", [])]
         for label, key in (("Skenario", "scenario_assessment"), ("Risiko", "key_risks"), ("Mitigasi", "mitigations"), ("Asumsi yang perlu dikonfirmasi", "assumptions_to_validate"), ("Opsi Owner", "owner_options")):
             values = brief.get(key) or []
             if values: lines += [f"### {label}"] + [f"- {value}" for value in values]
@@ -710,6 +743,40 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
         add_table(["Listing A", "Listing B", "Indikasi"], [[str(x.get("name_a")), str(x.get("name_b")), "; ".join(x.get("reasons") or [])] for x in potential_dupes[:20]], widths=[2.0, 2.0, 2.8])
         doc.add_paragraph("Kandidat duplikat tidak dihapus otomatis; Owner perlu memeriksa apakah listing berasal dari rumah fisik yang sama.")
 
+    buyer_exit = snapshot.get("buyer_exit_analysis") if isinstance(snapshot.get("buyer_exit_analysis"), dict) else {}
+    if buyer_exit:
+        doc.add_heading("Strategi Exit Berbasis Kondisi Pembeli", level=2)
+        doc.add_paragraph("Harga merupakan indikasi comparable/estimasi Owner yang cocok dengan kondisi exit. Waktu pemasaran adalah asumsi perencanaan dari selling_months Owner, bukan statistik Days on Market lokal. Nilai uang pada tabel dalam Rp juta.")
+        exit_rows = []
+        strategy_ref_rows = []
+        for strategy_key, strategy_label in (("as_is", "AS-IS"), ("after_repair", "REPAIR")):
+            strategy = buyer_exit.get(strategy_key) or {}
+            for row in strategy.get("scenarios", []):
+                if not row.get("available"):
+                    continue
+                scenario_label = {"FAST": "CEPAT", "BASE": "DASAR", "OPTIMISTIC": "OPT"}.get(str(row.get("scenario_id") or ""), str(row.get("scenario_id") or "—"))
+                exit_rows.append([
+                    f"{strategy_label}/{scenario_label}", _rp_juta(row.get("exit_price")),
+                    f"{to_float(row.get('marketing_months_assumption')):.1f}",
+                    f"{to_float(row.get('total_holding_months')):.1f}",
+                    _rp_juta(row.get("renovation_budget")), _rp_juta(row.get("net_profit")), pct(row.get("roi_pct")),
+                ])
+            bid_ref = strategy.get("bid_reference") or {}
+            stress_ref = strategy.get("financial_stress_test") or {}
+            mc_ref = strategy.get("monte_carlo_at_auction_limit") or {}
+            roi_ref = mc_ref.get("roi_stats_pct") or {}
+            strategy_ref_rows.append([
+                strategy_label, _rp_juta(bid_ref.get("max_bid_roi_floor")), _rp_juta(bid_ref.get("go_bid_roi_floor")),
+                _rp_juta(stress_ref.get("break_even_exit_price")),
+                pct(roi_ref.get("p50")) if roi_ref.get("p50") is not None else "—",
+                pct(mc_ref.get("simulated_frequency_loss_pct")) if mc_ref.get("simulated_frequency_loss_pct") is not None else "—",
+            ])
+        if exit_rows:
+            add_table(["Strategi/Exit", "Harga jt", "Jual", "Hold", "RAB jt", "Profit jt", "ROI"], exit_rows, widths=[1.55, .9, .65, .65, .75, 1.05, .75])
+        if strategy_ref_rows:
+            add_table(["Strategi", "MAO jt", "GO jt", "BEP jt", "MC P50 ROI", "MC rugi"], strategy_ref_rows, widths=[.9, 1.0, .85, .85, 1.1, .85])
+        doc.add_paragraph("CEPAT/DASAR/OPT adalah tiga skenario. Waktu jual diturunkan dari selling_months Owner (70% / 100% / minimal 150% atau +2 bulan); ini asumsi perencanaan, bukan histori closing lokal. AS-IS tanpa RAB renovasi; REPAIR menggunakan RAB dan contingency. Biaya penguasaan, legal, pemasaran, holding, dan cadangan risiko tetap dipertahankan sesuai input.")
+
     scenario_headers = ["Komponen"] + [_scenario_header(sc) for sc in scenarios]
     matrix_widths = [2.65] + [1.35] * len(scenarios)
 
@@ -861,9 +928,13 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
     if brief:
         doc.add_heading("12. Pertimbangan Analis Senior — AI Feasibility Co-Pilot", level=1)
         if brief.get("executive_summary"): doc.add_paragraph(str(brief["executive_summary"]))
-        for label, key in (("Kelayakan finansial", "financial_assessment"), ("Pasar dan valuasi", "market_assessment"), ("Eksekusi", "execution_assessment")):
+        for label, key in (("Kelayakan finansial", "financial_assessment"), ("Positioning lokasi", "location_positioning"), ("Alternatif / substitusi pembeli", "substitution_analysis"), ("Pasar dan valuasi", "market_assessment"), ("Rekomendasi strategi exit", "exit_strategy_recommendation"), ("Eksekusi", "execution_assessment")):
             if brief.get(key):
                 doc.add_heading(label, level=2); doc.add_paragraph(str(brief[key]))
+        if brief.get("buyer_segments"):
+            doc.add_heading("Segmentasi calon pembeli", level=2)
+            for value in brief.get("buyer_segments", []):
+                doc.add_paragraph(str(value), style="List Bullet")
         for label, key in (("Skenario", "scenario_assessment"), ("Kekuatan", "strengths"), ("Penggerak nilai", "value_drivers"), ("Risiko utama", "key_risks"), ("Mitigasi", "mitigations"), ("Asumsi yang perlu dikonfirmasi", "assumptions_to_validate"), ("Opsi Owner", "owner_options")):
             values = brief.get(key) or []
             if values:

@@ -10,6 +10,7 @@ from .feasibility import build_feasibility_scenarios
 from .stress_test import build_financial_stress_test
 from .probabilistic_engine import build_probabilistic_underwriting
 from .valuation_ensemble import build_valuation_ensemble
+from .buyer_exit_engine import build_as_is_calculation_inputs, build_buyer_aware_exit_analysis
 from .comparable_quality import detect_potential_duplicate_comparables
 from .renovation_engine import rab_item_is_in_scope
 from .utils import to_float
@@ -45,6 +46,9 @@ def _market_estimate_summary(result: dict[str, Any], condition_bucket: str | Non
         "indicative_value": indicative_value,
         "conservative_value": indicative_conservative if validated else None,
         "indicative_conservative_value": indicative_conservative,
+        "optimistic_value": result.get("optimistic_exit") if sample_value is not None else (to_float(owner_value) * 1.05 if has_owner_value else None),
+        "market_range_low": result.get("market_range_low"),
+        "market_range_high": result.get("market_range_high"),
         "comparable_count": count,
         "go_grade_count": int(to_float(result.get("go_grade_count"))),
         "confidence": confidence,
@@ -158,6 +162,15 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         market_as_is, current_condition,
         owner_fmv if int(to_float(market_as_is.get("valuation_comparable_count"))) == 0 else None,
     )
+    market["as_is_market_detail"] = {
+        "base_exit": market_as_is.get("base_exit"),
+        "conservative_exit": market_as_is.get("conservative_exit"),
+        "optimistic_exit": market_as_is.get("optimistic_exit"),
+        "market_range_low": market_as_is.get("market_range_low"),
+        "market_range_high": market_as_is.get("market_range_high"),
+        "valuation_comparable_count": market_as_is.get("valuation_comparable_count", 0),
+        "confidence": market_as_is.get("confidence", 0),
+    }
     market["exit_value_source"] = exit_value_source
     market["owner_arv_estimate"] = owner_arv
     market["valuation_is_provisional"] = (
@@ -323,12 +336,74 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         extreme_holding_months=to_float(scenario_settings.get("extreme_holding_months", 18), 18),
         extreme_sale_discount_pct=to_float(scenario_settings.get("extreme_sale_discount_pct", 20), 20),
     )
+    buyer_exit_analysis = build_buyer_aware_exit_analysis(market, calculation_inputs)
     probabilistic_analysis = build_probabilistic_underwriting(
         limit, market, calculation_inputs, liquidity, tiers,
         settings=scenario_settings.get("probabilistic", {}) or {},
         minimum_roi_pct=to_float(rules.get("conditional_minimum_roi_pct", 15), 15),
         go_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25), 25),
     ) if limit > 0 else {"available": False, "status": "NO_BID_PRICE", "reason": "Nilai limit belum tersedia."}
+    # V1.0.28: give AS-IS its own bid reference, BEP and conditional Monte Carlo.
+    # AFTER-REPAIR reuses the established primary underwriting outputs.
+    if buyer_exit_analysis.get("after_repair"):
+        buyer_exit_analysis["after_repair"]["bid_reference"] = {
+            "max_bid_roi_floor": tiers.get("max_bid"),
+            "go_bid_roi_floor": tiers.get("go_bid"),
+            "target_roi_bid": tiers.get("mid_bid"),
+            "walk_away_from": tiers.get("walk_away_from"),
+        }
+        buyer_exit_analysis["after_repair"]["financial_stress_test"] = financial_stress_test
+        buyer_exit_analysis["after_repair"]["monte_carlo_at_auction_limit"] = (probabilistic_analysis.get("at_auction_limit") or {})
+    if buyer_exit_analysis.get("as_is", {}).get("available") and limit > 0:
+        as_is_inputs = build_as_is_calculation_inputs(calculation_inputs)
+        as_is_summary = market.get("fmv_as_is") or {}
+        as_is_base = to_float(as_is_summary.get("indicative_value")) or None
+        as_is_fast = to_float(as_is_summary.get("indicative_conservative_value")) or None
+        as_is_optimistic = to_float(as_is_summary.get("optimistic_value")) or None
+        as_is_market_for_mc = {
+            "base_exit": as_is_base,
+            "conservative_exit": as_is_fast,
+            "optimistic_exit": as_is_optimistic,
+            "market_range_low": to_float(as_is_summary.get("market_range_low")) or as_is_fast,
+            "market_range_high": to_float(as_is_summary.get("market_range_high")) or as_is_optimistic,
+            "confidence": to_float(as_is_summary.get("confidence")),
+        }
+        buyer_exit_analysis["as_is"]["financial_stress_test"] = build_financial_stress_test(
+            limit, as_is_fast, as_is_base, as_is_inputs,
+            minimum_roi_pct=to_float(rules.get("minimum_roi_pct", 15), 15),
+            go_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25), 25),
+            stress_holding_months=to_float(scenario_settings.get("stress_holding_months", 12), 12),
+            stress_sale_discount_pct=to_float(scenario_settings.get("stress_sale_discount_pct", 10), 10),
+            stress_renovation_overrun_pct=0,
+            stress_extra_cost=to_float(scenario_settings.get("stress_extra_cost", 0)),
+            extreme_holding_months=to_float(scenario_settings.get("extreme_holding_months", 18), 18),
+            extreme_sale_discount_pct=to_float(scenario_settings.get("extreme_sale_discount_pct", 20), 20),
+        )
+        as_is_tiers = build_bid_tiers(
+            limit, increment, to_float(as_is_fast), to_float(as_is_base),
+            as_is_inputs, None,
+            to_float(rules.get("minimum_roi_pct", 15)),
+            to_float(rules.get("mid_roi_pct", 30)),
+            to_float(prop.get("risk_adjusted_ceiling")) or None,
+            to_float(rules.get("bid_simulation_step", 1_000)),
+            optimistic_exit=as_is_optimistic,
+            minimum_net_profit=to_float(rules.get("minimum_net_profit", 50_000_000)),
+            maximum_holding_days=to_float(rules.get("maximum_holding_days", 180)),
+            conditional_maximum_holding_days=to_float(rules.get("conditional_maximum_holding_days", 365)),
+            go_minimum_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25)),
+        )
+        buyer_exit_analysis["as_is"]["bid_reference"] = {
+            "max_bid_roi_floor": as_is_tiers.get("max_bid"),
+            "go_bid_roi_floor": as_is_tiers.get("go_bid"),
+            "target_roi_bid": as_is_tiers.get("mid_bid"),
+            "walk_away_from": as_is_tiers.get("walk_away_from"),
+        }
+        buyer_exit_analysis["as_is"]["monte_carlo_at_auction_limit"] = build_probabilistic_underwriting(
+            limit, as_is_market_for_mc, as_is_inputs, liquidity, {},
+            settings=scenario_settings.get("probabilistic", {}) or {},
+            minimum_roi_pct=to_float(rules.get("conditional_minimum_roi_pct", 15), 15),
+            go_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25), 25),
+        ).get("at_auction_limit", {})
     valuation_ensemble = build_valuation_ensemble(market, prop, owner_valuation)
     return {
         "market": market,
@@ -344,6 +419,7 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         "financial_stress_test": financial_stress_test,
         "probabilistic_analysis": probabilistic_analysis,
         "valuation_ensemble": valuation_ensemble,
+        "buyer_exit_analysis": buyer_exit_analysis,
         "mao": {
             "rule_of_thumb": mao_rule_of_thumb,
             "is_provisional": bool(market.get("valuation_is_provisional") or not costs.get("cost_estimates_reviewed", False)),

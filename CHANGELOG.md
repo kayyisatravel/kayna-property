@@ -1,3 +1,29 @@
+## [1.0.28] - 2026-12-01
+
+### Added
+- Lean Owner Market Intelligence input: reuse existing object coordinates, comparable editor (recommended up to 10 unique nearby listings), existing survey notes/photos, and add one optional location/facilities/environment note field. No parallel prompt/report input workflow was added.
+- Buyer-Aware Exit Intelligence with two strategies: AS-IS and AFTER REPAIR, each with Fast, Base and Optimistic planning scenarios.
+- Each strategy calculates exit price, assumed marketing time, total holding, renovation reserve, net profit and all-in Project ROI using the same Python financial calculator.
+- Strategy-specific bid references (minimum-ROI ceiling and GO ceiling), break-even/stress-test outputs, and Monte Carlo simulation at the auction limit for AS-IS and AFTER REPAIR.
+- Gemini buyer/location interpretation: local positioning, plausible buyer segments, substitution analysis and exit-strategy comments. Python remains authoritative for every numeric result.
+- Investment memorandum now includes the six exit cases and strategy-specific financial references in Markdown, DOCX and PDF.
+
+### Changed
+- Existing coordinates, comparable editor, facade description, survey notes and survey photo uploader are reused; only one optional location/facilities textarea was added. The existing four-step workflow is retained.
+- Listing and location information are treated as evidence/Owner notes; Gemini must distinguish verified facts, Owner observations, hypotheses and missing data.
+- Time-to-sell values are planning assumptions derived from the Owner's existing selling-months input (Fast 70%, Base 100%, Optimistic at least +2 months or 150%). They are not empirical Days-on-Market forecasts until Kayna accumulates listing-to-closing history.
+- Missing condition-matched FMV/ARV values remain unavailable; no exit prices are invented. Small-sample and Owner-supplied values remain provisional.
+
+### Compatibility
+- No Google Sheets tab/header/schema migration. New location context and exit results are persisted in the existing survey/analysis JSON payload.
+- No new Python dependency. Existing V1.0.27 Monte Carlo assumptions and model-governance warnings are preserved.
+- `.streamlit/secrets.toml` is not included or overwritten.
+
+### Verification
+- Regression suite: 316 passed after V1.0.28 changes.
+- Python compile, deterministic AS-IS/AFTER-REPAIR calculation checks, strategy-specific BEP/MAO/Monte Carlo checks, and Markdown/DOCX/PDF export tests passed locally.
+- Streamlit package was not available in this runtime and network installation was unavailable; UI runtime on Streamlit Cloud, Google Sheets and live Gemini API was not tested. See release guide for smoke test.
+
 ## [1.0.27] - 2026-12-01
 
 ### Added

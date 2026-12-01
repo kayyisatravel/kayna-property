@@ -1,0 +1,20 @@
+PFMS V1.0.28 UPGRADE PATCH — BASE V1.0.27
+
+app.py
+config.py
+core/buyer_exit_engine.py
+core/form_state.py
+core/underwriting.py
+services/gemini_parser.py
+reports/report_builder.py
+tests/test_v128_buyer_aware_exit.py
+tests/test_v124_static_app_safety.py
+CHANGELOG.md
+README.md
+PFMS_V1.0.28_PATCH_NOTES.md
+PFMS_V1.0.28_RELEASE_GUIDE.md
+docs/BUYER_AWARE_EXIT_INTELLIGENCE_V1.0.28.md
+
+No Google Sheets schema migration.
+No new Python dependency.
+Do not overwrite .streamlit/secrets.toml.
