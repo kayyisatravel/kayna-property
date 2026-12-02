@@ -1,0 +1,31 @@
+PFMS V1.0.29 PATCH MANIFEST
+Target baseline: V1.0.28
+Release: V1.0.29
+
+Files included (relative to repository root):
+CHANGELOG.md
+README.md
+app.py
+config.py
+core/buyer_exit_engine.py
+core/calculator.py
+core/decision_engine.py
+core/editor_normalization.py
+core/feasibility.py
+core/location_intelligence.py
+core/probabilistic_engine.py
+core/risk_engine.py
+core/stress_test.py
+core/underwriting.py
+docs/LOCATION_INTELLIGENCE_AND_RISK_ENGINE_V1.0.29.md
+reports/report_builder.py
+services/gemini_parser.py
+tests/test_v124_static_app_safety.py
+tests/test_v126_financial_stress_and_memo.py
+tests/test_v129_location_risk_integration.py
+PFMS_V1.0.29_PATCH_NOTES.md
+PFMS_V1.0.29_RELEASE_GUIDE.md
+PFMS_V1.0.29_PATCH_MANIFEST.txt
+
+No Google Sheets header/schema migration.
+No .streamlit/secrets.toml included.

@@ -1,3 +1,27 @@
+## [1.0.29] - 2026-12-02
+
+### Added
+- Deterministic Location Intelligence extraction from the existing Owner location note: environment/flood/drainage, heavy traffic/access constraints, Owner-stated market tier and area character, facility categories and nearby explicitly typed distances/travel times, buyer persona signals, and infrastructure catalysts.
+- Location finding-to-Risk Register matching and Bid Readiness review items. Free-text notes alone do not generate arbitrary price discounts or Days-on-Market adjustments.
+- Optional Risk Register inputs for exit-price discount, additional holding months and written impact basis. Active basis-backed discounts compound; basis-backed holding delays sum. Resolved/mitigated risks are excluded.
+- Risk-adjusted exit values flow into AS-IS/AFTER-REPAIR valuation, Buyer-Aware Exit, stress-test, Monte Carlo holding assumptions, cash requirement and bid-ceiling calculations.
+- Markdown, DOCX and PDF reports show structured Owner location evidence and raw versus risk-adjusted exit indications.
+
+### Changed
+- Recompute limit-to-FMV AS-IS after risk discount so the displayed diagnostic matches the adjusted valuation.
+- Keep optional risk-impact input cells empty using nullable numeric types; preserve idempotent data-editor normalization.
+- Gemini uses the six Buyer-Aware Exit scenarios as its sole exit-strategy source and receives the structured Owner location evidence.
+
+### Compatibility
+- No Google Sheets tab/header/schema migration. New risk impact inputs are retained inside existing property/analysis JSON payloads; the normalized `RISK_REGISTER` tab remains unchanged.
+- No new third-party Python dependency. `.streamlit/secrets.toml` is not included or overwritten.
+
+### Verification
+- Regression suite: **328 passed**.
+- Python compilation passed for app, config, core, reports, services, storage and tests.
+- Integration tests cover location parsing, distance/time extraction, risk linking, negation handling, compounded discounts, holding delay, adjusted FMV/ARV, MAO, Bid Readiness, JSON/report output and DOCX/PDF rendering.
+- Live Streamlit, Google Sheets and Gemini API tests were not performed because Streamlit/Google client libraries and deployment credentials were unavailable in this runtime.
+
 ## [1.0.28] - 2026-12-01
 
 ### Added

@@ -158,7 +158,8 @@ def test_ai_brief_receives_stress_test_scenario_labels_and_portfolio_context(mon
         "at_limit": {"roi_pct": 30, "net_profit": 70_000_000}, "decision": {},
     })
     prompt = captured["prompt"]
-    assert "scenario_results_python" in prompt
+    assert "buyer_aware_exit_scenarios_python" in prompt
+    assert "scenario_results_python" not in prompt
     assert "financial_stress_test_python" in prompt
     assert "portfolio_context" in prompt
     assert "ask_or_adjusted_price_per_sqm_building" in prompt

@@ -59,7 +59,12 @@ def calculate_project(bid_price: float, exit_price: float, inputs: dict[str, Any
     # post-win/settlement project phases through sale closing. The actual
     # auction-deposit cashflow date is tracked separately for XIRR. One planning
     # month is standardized as 30 calendar days for the 90/180-day policy.
-    hold_months = sum(to_float(v) for v in [survey.get("possession_months"), costs.get("legal_delay_months"), costs.get("renovation_months"), costs.get("selling_months")])
+    location_risk_delay_months = max(0.0, to_float(survey.get("risk_register_holding_delay_months", survey.get("location_risk_delay_months"))))
+    hold_months = sum(to_float(v) for v in [
+        survey.get("possession_months"), costs.get("legal_delay_months"),
+        costs.get("renovation_months"), costs.get("selling_months"),
+        location_risk_delay_months,
+    ])
     projected_holding_days = int(round(hold_months * 30.0))
     target_holding_days = int(to_float(rules.get("target_holding_days", 90), 90))
     maximum_holding_days = int(to_float(rules.get("maximum_holding_days", 180), 180))
@@ -99,6 +104,8 @@ def calculate_project(bid_price: float, exit_price: float, inputs: dict[str, Any
         "hidden_condition_reserve_amount_input": hidden_condition_reserve_amount,
         "hidden_condition_reserve_pct": hidden_condition_reserve_pct if survey.get("interior_inspected") is False else 0.0,
         "holding_months": hold_months, "projected_holding_days": projected_holding_days,
+        "risk_register_holding_delay_months": location_risk_delay_months,
+        "location_risk_delay_months": location_risk_delay_months,
         "target_holding_days": target_holding_days, "maximum_holding_days": maximum_holding_days,
         "within_target_holding_period": projected_holding_days <= target_holding_days if projected_holding_days > 0 else None,
         "within_maximum_holding_period": projected_holding_days <= maximum_holding_days if projected_holding_days > 0 else None,

@@ -120,6 +120,29 @@ def evaluate_decision(
             desc = str(risk.get("risk_description") or "Risiko fatal terkonfirmasi").strip()
             hard_stops.append(f"Hard stop terkonfirmasi: {desc}.")
 
+    # Owner location notes are parsed deterministically. Any detected location
+    # risk must be linked to a reviewed Risk Register row and have an explicit
+    # qualitative/quantitative impact basis before bid readiness can be READY.
+    location_intelligence = inputs.get("location_intelligence", {}) or {}
+    for finding in list(location_intelligence.get("findings") or []):
+        if finding.get("requires_owner_review"):
+            message = (
+                f"Temuan lokasi '{finding.get('title')}' dari catatan Owner belum ditautkan/ditinjau sepenuhnya di Risk Register. "
+                f"Tindakan: {finding.get('suggested_risk_description')}; {finding.get('mitigation_guidance')}"
+            )
+            add_condition(message)
+            add_readiness(message, "LOCATION")
+        elif finding.get("impact_status") == "QUALITATIVE_ONLY_WITH_OWNER_BASIS":
+            add_warning(
+                f"Risiko lokasi '{finding.get('title')}' telah dinilai secara kualitatif. Tidak ada diskon exit atau tambahan holding numerik yang diterapkan."
+            )
+
+    # Numeric impacts without a written basis are rejected by Risk Engine and
+    # therefore must not silently affect price, time, or bid ceilings.
+    for invalid_risk in list(risk_summary.get("invalid") or []):
+        if "Dasar dampak wajib" in str(invalid_risk):
+            add_readiness(str(invalid_risk), "RISK QUANTIFICATION")
+
     # 2) Investment facts and uncertainty become advisory conditions.
     limit = to_float(prop.get("auction_limit"))
     if not prop.get("lot_code") or not prop.get("address") or limit <= 0:

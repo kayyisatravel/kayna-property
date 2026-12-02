@@ -12,6 +12,7 @@ from .probabilistic_engine import build_probabilistic_underwriting
 from .valuation_ensemble import build_valuation_ensemble
 from .buyer_exit_engine import build_as_is_calculation_inputs, build_buyer_aware_exit_analysis
 from .comparable_quality import detect_potential_duplicate_comparables
+from .location_intelligence import extract_owner_location_intelligence, apply_owner_risk_exit_adjustment
 from .renovation_engine import rab_item_is_in_scope
 from .utils import to_float
 
@@ -205,8 +206,34 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
             f"{len(comparables) - len(exit_comparables)} listing di luar bucket kondisi exit tidak dicampurkan ke ARV setelah renovasi."
         )
     risk_summary = summarize_risks(data.get("risk_register", []))
-    survey_for_calculation = {**survey, "general_risk_reserve": risk_summary["total_cash_reserve"]}
-    calculation_inputs = {"property": prop, "survey": survey_for_calculation, "legal": legal, "costs": costs, "rules": rules, "finance": liquidity}
+    location_intelligence = extract_owner_location_intelligence(
+        survey.get("location_context", ""), data.get("risk_register", [])
+    )
+    # Risk discount is applied only when the Owner entered an explicit percentage
+    # and a written basis on an active Risk Register item. Free text never creates
+    # an automatic property-price haircut.
+    market = apply_owner_risk_exit_adjustment(
+        market, risk_summary.get("exit_price_discount_pct", 0.0)
+    )
+    # Recompute price-to-FMV after the explicit risk adjustment so the market
+    # diagnostic agrees with the valuation actually used by the bid analysis.
+    adjusted_fmv_summary = market.get("fmv_as_is") or {}
+    adjusted_fmv_value = to_float(adjusted_fmv_summary.get("value") or adjusted_fmv_summary.get("indicative_value"))
+    auction_limit_for_fmv = to_float(prop.get("auction_limit"))
+    market["limit_to_fmv_as_is_pct"] = (
+        round(auction_limit_for_fmv / adjusted_fmv_value * 100, 1)
+        if adjusted_fmv_value > 0 and auction_limit_for_fmv > 0 else None
+    )
+    survey_for_calculation = {
+        **survey,
+        "general_risk_reserve": risk_summary["total_cash_reserve"],
+        "risk_register_holding_delay_months": risk_summary.get("holding_delay_months", 0.0),
+    }
+    calculation_inputs = {
+        "property": prop, "survey": survey_for_calculation, "legal": legal,
+        "costs": costs, "rules": rules, "finance": liquidity,
+        "location_intelligence": location_intelligence,
+    }
     limit = to_float(prop.get("auction_limit")); increment = to_float(prop.get("bid_increment")) or None
     cash_available = to_float(liquidity.get("cash_available_for_new_project"))
     conservative_exit = market.get("conservative_exit")
@@ -246,6 +273,7 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         **data,
         "rules": rules,
         "risk_summary": risk_summary,
+        "location_intelligence": location_intelligence,
         "finance": {**liquidity, "cash_confirmed": bool(liquidity.get("cash_confirmed"))},
     }
     decision = evaluate_decision(decision_inputs, market, tiers, at_limit, no_bid_case=no_bid_case)
@@ -412,6 +440,7 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         "funding": funding,
         "risk_summary": risk_summary,
         "risk_register": risk_summary["items"],
+        "location_intelligence": location_intelligence,
         "decision": decision,
         "eligibility_index_pct": index,
         "calculation_inputs": calculation_inputs,

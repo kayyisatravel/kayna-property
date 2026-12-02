@@ -92,6 +92,7 @@ def _make_strategy(
     survey = base_inputs.get("survey", {}) or {}
     fixed_months = (
         to_float(survey.get("possession_months"))
+        + to_float(survey.get("risk_register_holding_delay_months", survey.get("location_risk_delay_months")))
         + to_float(costs.get("legal_delay_months"))
         + to_float(costs.get("renovation_months"))
     )

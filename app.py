@@ -19,6 +19,7 @@ from core.renovation_schedule import estimate_renovation_duration
 from core.project_progress import budget_payload, calculate_project_work_progress
 from core.auction_dates import apply_extracted_auction_dates, derive_payment_deadline
 from core.decision_engine import bid_reference_status
+from core.location_intelligence import extract_owner_location_intelligence
 from core.auction_outcomes import OUTCOME_STATUSES, PRICE_TYPES, SOURCE_GRADES, build_auction_outcome_record, implied_discount_vs_limit
 from core.project_budget_seed import build_opening_budget_from_analysis
 from core.ledger_transactions import reconcile_budget_payment_change
@@ -1167,6 +1168,9 @@ elif page == "New Auction Analysis":
             "probability_1_5": st.column_config.NumberColumn("Kemungkinan (1–5)", min_value=1, max_value=5, step=1),
             "impact_1_5": st.column_config.NumberColumn("Dampak (1–5)", min_value=1, max_value=5, step=1),
             "cost_reserve": st.column_config.NumberColumn("Cadangan tambahan kas (Rp)", min_value=0, format="Rp %.0f", help="Hanya cadangan tambahan yang belum tercakup dalam contingency RAB atau cadangan kondisi tersembunyi."),
+            "exit_price_discount_pct": st.column_config.NumberColumn("Diskon exit (%)", min_value=0.0, max_value=50.0, step=0.5, help="Opsional. Hanya isi jika risiko memiliki dasar yang masuk akal untuk menurunkan harga jual. Diskon diterapkan ke FMV AS-IS dan ARV AFTER REPAIR secara multiplikatif."),
+            "holding_delay_months": st.column_config.NumberColumn("Tambahan holding (bln)", min_value=0.0, max_value=36.0, step=0.5, help="Opsional. Tambahan waktu akibat risiko ini. Akan menambah holding cost dan menurunkan MAO melalui perhitungan biaya/durasi."),
+            "impact_basis": st.column_config.TextColumn("Dasar dampak / sumber"),
             "critical": st.column_config.CheckboxColumn("Risiko kritis?"),
             "hard_stop_confirmed": st.column_config.CheckboxColumn("Hard stop terverifikasi?", help="Centang hanya untuk risiko fatal yang tidak dapat diterima/tidak dapat dimitigasi, bukan sekadar risiko yang masih perlu ditangani."),
             "mitigation": st.column_config.TextColumn("Mitigasi / tindakan"),
@@ -1176,7 +1180,30 @@ elif page == "New Auction Analysis":
         st.session_state.na_risk_current = risk_edited.to_dict(orient="records")
         st.session_state.na_risk_editor = risk_edited.copy()
         if len(risk_edited):
-            st.caption("Skor risiko dihitung otomatis: kemungkinan × dampak. Kolom Cadangan tambahan kas adalah buffer inkremental di luar contingency RAB dan cadangan kondisi tersembunyi. Bila risiko yang sama sudah tercakup dalam RAB/cadangan lain, jangan alokasikan ulang tanpa alasan; cadangan belum terpakai menambah kebutuhan likuiditas, bukan otomatis menjadi biaya aktual. Risiko kritis yang masih dapat dimitigasi dapat menghasilkan CONDITIONAL GO; hard stop hanya berlaku jika secara eksplisit diverifikasi dan dicentang.")
+            st.caption("Skor risiko dihitung otomatis: kemungkinan × dampak. Cadangan kas menambah kebutuhan likuiditas, bukan otomatis biaya aktual. Diskon exit dan tambahan holding hanya diterapkan bila Owner mengisi dasar dampak/sumber; risiko tanpa dasar tidak mengubah harga atau waktu secara otomatis. Nilai dampak harus menghindari penghitungan ganda antar-risiko.")
+        location_preview = extract_owner_location_intelligence(
+            st.session_state.get("na_location_context", ""), risk_edited.to_dict(orient="records")
+        )
+        if any(location_preview.get(key) for key in ("findings", "facility_mentions", "area_character_signals", "buyer_persona_signals", "infrastructure_catalysts")):
+            with st.expander("Hasil pembacaan otomatis catatan lokasi", expanded=True):
+                st.caption("Hasil ini adalah ekstraksi dari catatan Owner, bukan verifikasi independen. Sinyal lokasi perlu ditautkan ke Risk Register dan dinilai dampaknya.")
+                for finding in location_preview.get("findings", []):
+                    linked_text = f"Terkait baris Risk Register #{finding.get('linked_risk_register_row')}" if finding.get("linked_risk_register_row") else "Belum ada baris Risk Register yang cocok"
+                    st.write(f"**{finding.get('title')}** · {finding.get('priority')} · {linked_text}")
+                    st.caption("; ".join(finding.get("matched_owner_statements") or []))
+                    if finding.get("requires_owner_review"):
+                        st.warning(f"Perlu review Owner: {finding.get('impact_status')}")
+                if location_preview.get("owner_market_tier"):
+                    st.write(f"**Tier menurut Owner:** {location_preview['owner_market_tier']} (belum verifikasi independen)")
+                if location_preview.get("area_character_signals"):
+                    st.write("Karakter kawasan dari catatan: " + ", ".join(x.get("characteristic", "") for x in location_preview["area_character_signals"]))
+                if location_preview.get("facility_mentions"):
+                    st.write("Fasilitas yang disebut: " + ", ".join(x.get("category", "") for x in location_preview["facility_mentions"]))
+                    for facility in location_preview["facility_mentions"]:
+                        for proximity in facility.get("proximity_evidence", []):
+                            st.caption(f"{proximity.get('term')}: {proximity.get('raw')} ({proximity.get('type')}) — berasal dari teks Owner; bukan rute terverifikasi.")
+                if location_preview.get("buyer_persona_signals"):
+                    st.write("Sinyal calon pembeli: " + ", ".join(x.get("persona", "") for x in location_preview["buyer_persona_signals"]))
         risk_signature = hashlib.sha256(safe_json(st.session_state.na_risk_current).encode("utf-8")).hexdigest()
         sync_review_confirmation(st.session_state, "na_risk_reviewed", "na_risk_reviewed_signature", risk_signature)
         st.checkbox("Saya sudah meninjau risiko yang relevan dan mitigasinya; saya memahami bahwa risiko yang belum terselesaikan dapat menahan keputusan GO.", key="na_risk_reviewed")
@@ -1429,7 +1456,7 @@ elif page == "New Auction Analysis":
                 st.success(f"{changed} URL dengan halaman detail ditandai sebagai listing individual. {skipped} URL homepage/portal tetap bukan listing individual.")
                 st.rerun()
         st.markdown("### Estimasi pasar dari Owner (opsional)")
-        st.caption("Bila tidak ada listing tambahan atau pembanding se-kondisi sulit ditemukan, Owner tetap dapat memasukkan FMV as-is/ARV dari pengalaman, jaringan agen, transaksi sekitar yang diketahui, atau penilaian lapangan. Nilai ini bukan comparable dan akan diberi label asumsi Owner; sistem tetap membuat analisis sensitivitas dengan confidence bukti pasar yang lebih rendah.")
+        st.caption("Bila tidak ada listing tambahan atau pembanding se-kondisi sulit ditemukan, Owner tetap dapat memasukkan FMV as-is/ARV sebelum penyesuaian risiko dari pengalaman, jaringan agen, transaksi sekitar yang diketahui, atau penilaian lapangan. Nilai ini bukan comparable dan akan diberi label asumsi Owner. Jangan mengurangi harga sekali lagi untuk risiko yang sudah akan dihitung melalui Risk Register agar tidak double-count.")
         ov1, ov2 = st.columns(2)
         with ov1:
             set_default("na_owner_fmv_as_is", None); st.number_input("FMV as-is asumsi Owner (Rp)", min_value=0, step=5_000_000, value=st.session_state.na_owner_fmv_as_is, key="na_owner_fmv_as_is")
@@ -2013,6 +2040,24 @@ elif page == "New Auction Analysis":
                 for issue in decision.get("bid_readiness_issues", []): st.write(f"• [{issue.get('category')}] {issue.get('message')}")
         if decision.get("hard_stops"):
             for item in decision.get("hard_stops", []): st.error(item)
+        location_intel = snap.get("location_intelligence", {}) or {}
+        if location_intel.get("findings") or location_intel.get("facility_mentions") or location_intel.get("infrastructure_catalysts"):
+            with st.expander("Location Intelligence — hasil input Owner yang masuk ke underwriting", expanded=bool(location_intel.get("unreviewed_findings"))):
+                for finding in location_intel.get("findings", []):
+                    st.write(f"**{finding.get('title')}** · {finding.get('impact_status')} · {finding.get('priority')}")
+                    st.caption("; ".join(finding.get("matched_owner_statements") or []))
+                for catalyst in location_intel.get("infrastructure_catalysts", []):
+                    st.write("Katalis infrastruktur: " + str(catalyst.get("statement")))
+                    st.caption("Status sumber: " + str(catalyst.get("source_status")))
+                if location_intel.get("facility_mentions"):
+                    st.write("Fasilitas: " + ", ".join(x.get("category", "") for x in location_intel["facility_mentions"]))
+                if location_intel.get("buyer_persona_signals"):
+                    st.write("Hipotesis persona pembeli: " + ", ".join(x.get("persona", "") for x in location_intel["buyer_persona_signals"]))
+                st.caption("Sinyal fasilitas/persona tidak memberi premium harga otomatis. Hasil ini hanya memakai catatan Owner dan perlu pemeriksaan sumber/lapangan.")
+        risk_discount = to_float((snap.get("risk_summary") or {}).get("exit_price_discount_pct"))
+        risk_delay = to_float((snap.get("risk_summary") or {}).get("holding_delay_months"))
+        if risk_discount > 0 or risk_delay > 0:
+            st.info(f"Dampak Risk Register yang memiliki dasar tertulis sudah masuk ke underwriting: diskon exit gabungan {risk_discount:.2f}% dan tambahan holding {risk_delay:.1f} bulan. Dampaknya tercermin pada proyeksi harga, biaya holding, dan batas bidding.")
         valuation_cols = st.columns(3)
         fmv_as_is = mkt.get("fmv_as_is") or {}
         fmv_value = fmv_as_is.get("value") or fmv_as_is.get("indicative_value")

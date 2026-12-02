@@ -1,10 +1,12 @@
 # KAYNA PROPERTY MANAGEMENT SYSTEM
 
-**Current release: V1.0.28**
+**Current release: V1.0.29**
 
-This release adds Buyer-Aware Exit Intelligence on top of V1.0.27. It reuses the existing coordinates, comparable editor (recommended up to 10 unique listings), survey notes and photos; adds one optional location/facilities note; and produces AS-IS and AFTER-REPAIR exit scenarios (Fast/Base/Optimistic), each with strategy-specific financial references and Monte Carlo at the auction limit. Python remains the numeric source of truth; Gemini Flash interprets local positioning, buyer segments and substitutes; the Owner retains final decision authority.
+V1.0.29 integrates Owner location notes and the Risk Register into underwriting. Existing location notes are parsed into reviewable risk, area-character, facility-proximity, buyer-signal and infrastructure evidence. Explicit, basis-backed Risk Register impacts flow into AS-IS/AFTER-REPAIR exit values, holding cost, cash requirement, stress tests, Monte Carlo duration assumptions and maximum bid. Python remains the numeric source of truth; Gemini interprets the structured evidence; the Owner retains final decision authority.
 
-# PFMS V1.0.28 — Buyer-Aware Exit Intelligence
+# PFMS V1.0.29 — Location Intelligence & Risk-Adjusted Underwriting
+
+V1.0.29 is an integration release on top of V1.0.28 Buyer-Aware Exit Intelligence. It reuses the existing four-step workflow, coordinates, comparable editor, survey notes/photos and one optional location/facilities note. It does not create a new location form or migrate Google Sheets headers.
 
 PFMS menyusun studi kelayakan properti lelang dengan tiga peran: Python menghitung biaya/ROI/MAO/skenario secara deterministik; Gemini Flash bertindak sebagai Analis Senior yang menafsirkan trade-off, risiko, blind spot dan opsi; Owner tetap mengambil keputusan final. Status referensi model, Bid Readiness, dan keputusan Owner ditampilkan terpisah.
 
@@ -379,6 +381,18 @@ V1.0.25.2.1 memperbaiki kompatibilitas tipe data seluruh editor Risiko, Pembandi
 - Add potential duplicate comparable detection that flags for Owner review without auto-deleting listings.
 - Defer Bayesian posterior, Kalman trend, conformal prediction and survival analysis until Kayna has structured local outcome/time-series data. See `docs/PROBABILISTIC_UNDERWRITING_AND_MODEL_GOVERNANCE_V1.0.27.md`.
 
+
+## V1.0.29 — Location Intelligence & Risk-Adjusted Underwriting
+
+- Parse existing Owner location notes into flood/drainage, heavy-traffic and access-risk findings; explicit Owner market tier and area-character statements; facility categories and adjacent distance/time expressions; buyer-persona signals; and infrastructure catalysts.
+- Facility distances and travel-time values are extracted only when explicitly written near the facility name. They remain labelled as Owner-note evidence, not independently verified route distance or travel time.
+- Link location-risk findings to existing Risk Register rows. Unlinked or unassessed findings create Bid Readiness review items without automatically vetoing the Owner or inventing price/time adjustments.
+- Add optional Risk Register fields for exit-price discount, additional holding months and written impact basis. Discounts compound across active risks; delays sum. Quantitative impacts are applied only when a written basis is supplied; resolved/mitigated rows do not apply.
+- Apply basis-backed discounts to the AS-IS FMV and AFTER-REPAIR ARV indications, preserve raw market values for audit, and recompute limit-to-FMV after adjustment.
+- Apply Risk Register holding delay to total holding months, holding cost, cash requirement, Buyer-Aware Exit scenarios, stress tests, Monte Carlo holding assumptions and maximum bid calculations.
+- Expand Markdown, DOCX and PDF reporting with Owner location evidence and before/after risk-adjusted exit values. Update Gemini to use structured Location Intelligence and six Buyer-Aware Exit scenarios without replacing Python numbers.
+- New risk-impact fields remain in existing property/analysis JSON payloads. The normalized `RISK_REGISTER` sheet header is unchanged.
+- Regression suite: 328 passed. Python compilation and Markdown/DOCX/PDF integration checks passed locally. Live Streamlit, Google Sheets and Gemini API were not tested in this environment.
 
 ## V1.0.28 — Buyer-Aware Exit Intelligence
 

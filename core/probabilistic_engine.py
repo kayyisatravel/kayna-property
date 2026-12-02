@@ -51,7 +51,7 @@ def _percentile(values: list[float], percentile: float) -> float | None:
 def _fixed_holding_months(inputs: dict[str, Any]) -> float:
     survey = inputs.get("survey", {}) or {}
     costs = inputs.get("costs", {}) or {}
-    return max(0.0, sum(to_float(survey.get(k)) for k in ("possession_months",)) + sum(
+    return max(0.0, to_float(survey.get("possession_months")) + to_float(survey.get("risk_register_holding_delay_months", survey.get("location_risk_delay_months"))) + sum(
         to_float(costs.get(k)) for k in ("legal_delay_months", "renovation_months")
     ))
 

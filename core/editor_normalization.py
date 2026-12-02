@@ -14,7 +14,8 @@ import pandas as pd
 
 RISK_EDITOR_COLUMNS = [
     "category", "risk_description", "probability_1_5", "impact_1_5",
-    "cost_reserve", "critical", "hard_stop_confirmed", "mitigation", "status",
+    "cost_reserve", "exit_price_discount_pct", "holding_delay_months", "impact_basis",
+    "critical", "hard_stop_confirmed", "mitigation", "status",
 ]
 
 COMPARABLE_EDITOR_COLUMNS = [
@@ -148,8 +149,13 @@ def _normalize_select_columns(
 def normalize_risk_editor_frame(frame: Any) -> pd.DataFrame:
     result = _base_frame(frame, RISK_EDITOR_COLUMNS)
     _normalize_number_columns(result, ["probability_1_5", "impact_1_5", "cost_reserve"])
+    # Keep optional, newly introduced numeric inputs blank as pd.NA (nullable
+    # Float64) instead of float NaN. This preserves an actually empty editor
+    # cell while making repeated normalization idempotent.
+    for column in ("exit_price_discount_pct", "holding_delay_months"):
+        result[column] = pd.to_numeric(result[column], errors="coerce").astype("Float64")
     _normalize_bool_columns(result, ["critical", "hard_stop_confirmed"])
-    _normalize_text_columns(result, ["category", "risk_description", "mitigation"])
+    _normalize_text_columns(result, ["category", "risk_description", "impact_basis", "mitigation"])
     _normalize_select_columns(result, RISK_SELECT_OPTIONS, {"status": "Open"})
     return result
 

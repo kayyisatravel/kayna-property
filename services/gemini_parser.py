@@ -831,6 +831,7 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
             "latitude": (snapshot.get("property") or {}).get("latitude"),
             "longitude": (snapshot.get("property") or {}).get("longitude"),
             "owner_location_facilities_environment_notes": (snapshot.get("survey") or {}).get("location_context", ""),
+            "location_intelligence_python": snapshot.get("location_intelligence", {}),
             "visible_building_condition_notes": (snapshot.get("survey") or {}).get("facade_description", ""),
             "additional_owner_survey_notes": (snapshot.get("survey") or {}).get("survey_notes", ""),
             "buyer_aware_exit_scenarios_python": snapshot.get("buyer_exit_analysis", {}),
@@ -855,7 +856,6 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
         },
         "costs": snapshot.get("costs", {}),
         "at_limit_python_result": at_limit,
-        "scenario_results_python": snapshot.get("feasibility_scenarios", []),
         "financial_stress_test_python": snapshot.get("financial_stress_test", {}),
         "probabilistic_analysis_python": snapshot.get("probabilistic_analysis", {}),
         "valuation_ensemble_python": snapshot.get("valuation_ensemble", {}),
@@ -890,7 +890,6 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
         "atau angka. Jangan menghitung ulang angka keuangan; gunakan nilai Python apa adanya. Bila angka tidak ada, tulis "
         "'belum tersedia'. Analisis kelebihan, friksi yang bisa diberi harga, risiko yang tidak dapat dimitigasi, skenario "
         "cepat/moderat/tekanan, stress-test/BEP, sensitivitas, strategi MAO/walk-away, dan pilihan Owner: GO, CONDITIONAL GO, HOLD, SKIP. "
-        "PENTING: scenario_results_python adalah sumber otoritatif untuk label Cepat/Moderat/Tekanan; jangan menukar angka antarbaris. "
         "financial_stress_test_python adalah sumber otoritatif untuk BEP, exit price hurdle, holding tolerance, dan skenario downside. "
         "probabilistic_analysis_python berisi frekuensi simulasi Monte Carlo bersyarat pada distribusi triangular, seed, dan asumsi korelasi yang diinput Owner. "
         "JANGAN menyebut frekuensi Monte Carlo sebagai probabilitas empiris/terkalibrasi keberhasilan proyek. Jelaskan bahwa hasilnya hanya frekuensi dalam model dan sensitif terhadap rentang asumsi. "
@@ -904,7 +903,8 @@ def build_ai_feasibility_brief(api_key: str, model: str, snapshot: dict[str, Any
         "Jika SKPT/KPKNL ditandai sudah diperiksa, perlakukan sebagai verifikasi yang dinyatakan Owner, namun jangan "
         "menyimpulkan jaminan absolut tidak ada gugatan. Jangan mendorong bidding jika hard stop yang telah dikonfirmasi. "
         "Untuk Buyer-Aware Exit Intelligence: nilai positioning kawasan berdasarkan catatan lokasi Owner dan listing yang benar-benar tersedia. Bedakan klaim Owner, fakta dengan sumber, dan hipotesis. Identifikasi 2–4 buyer segment yang masuk akal, kebutuhan dan trade-off mereka. Bandingkan alternatif/substitusi hanya jika ada data listing atau lokasi yang mendukung; jangan mengarang akses, waktu tempuh, pendapatan, demografi, atau preferensi pembeli.\n"
-        "Tinjau buyer_aware_exit_scenarios_python untuk enam skenario AS-IS dan AFTER REPAIR. Harga dan durasi Python adalah sumber angka otoritatif; jangan membuat angka baru atau menukar label. Jika data FMV as-is/ARV tidak tersedia, katakan belum tersedia. Waktu pemasaran merupakan asumsi Owner, bukan statistik Days on Market empiris.\n"
+        "buyer_aware_exit_scenarios_python adalah satu-satunya sumber skenario strategi exit FAST/BASE/OPTIMISTIC untuk AS-IS dan AFTER REPAIR. Jangan gunakan skenario feasibility legacy atau membuat ulang harga/durasi. Jangan menukar angka antarbaris atau antar skenario; pertahankan label AS-IS/AFTER REPAIR dan FAST/BASE/OPTIMISTIC. Harga exit sudah mencerminkan diskon Risk Register hanya bila Owner mengisi persentase beserta dasar dampak; tambahan holding juga berasal dari input Owner yang sama.\n"
+        "location_intelligence_python adalah ekstraksi deterministik dari catatan lokasi Owner, bukan verifikasi independen. Bedakan Owner-observed, Owner-reported, dan sumber yang dikutip tetapi belum diperiksa. Risiko yang belum tertaut ke Risk Register harus muncul sebagai item due diligence; fasilitas dan persona adalah sinyal, bukan bukti demand atau premium harga. Jangan membuat diskon lokasi atau tambahan Days-on-Market sendiri.\n"
         "Jangan menyimpulkan rumah di lokasi pinggiran bernilai tinggi hanya karena LT/LB lebih besar. Uji daya saing terhadap pilihan pembeli, kelas/tier kawasan, fasilitas, hambatan akses, dan batas harga yang terlihat pada listing. Jelaskan bila data substitusi tidak tersedia.\n"
         "Bahasa Indonesia yang jelas, ringkas tetapi bernas, seperti memo analis senior.\n\nDATA JSON:\n"
         + json.dumps(compact, ensure_ascii=False, default=str)

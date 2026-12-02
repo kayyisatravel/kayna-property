@@ -308,6 +308,20 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
         f"- Limit per m² tanah: {_price_per_sqm(p.get('auction_limit'), p.get('land_area'))}",
         f"- Limit per m² bangunan: {_price_per_sqm(p.get('auction_limit'), p.get('building_area'))}", "",
     ]
+    risk_summary = snapshot.get("risk_summary") if isinstance(snapshot.get("risk_summary"), dict) else {}
+    risk_discount = to_float(risk_summary.get("exit_price_discount_pct"))
+    risk_delay = to_float(risk_summary.get("holding_delay_months"))
+    if risk_discount > 0 or risk_delay > 0:
+        raw_market = market.get("pre_risk_adjustment") if isinstance(market.get("pre_risk_adjustment"), dict) else {}
+        lines += [
+            "### Penyesuaian Exit dan Holding dari Risk Register",
+            f"- Diskon harga exit gabungan yang diterapkan: **{risk_discount:.2f}%**.",
+            f"- Tambahan holding yang diterapkan: **{risk_delay:.1f} bulan**.",
+            "- Dasar: hanya nilai dampak yang diisi Owner pada risiko aktif dan disertai dasar dampak/sumber; diskon harga diterapkan secara multiplikatif.",
+            f"- Harga exit mentah sebelum diskon risiko: konservatif {idr(raw_market.get('conservative_exit'))}; dasar {idr(raw_market.get('base_exit'))}; optimistis {idr(raw_market.get('optimistic_exit'))}.",
+            f"- Harga exit setelah diskon risiko: konservatif {idr(market.get('conservative_exit'))}; dasar {idr(market.get('base_exit'))}; optimistis {idr(market.get('optimistic_exit'))}.",
+            "- Dampak telah masuk ke FMV/ARV yang dipakai perhitungan, biaya holding, skenario, dan MAO. Ini bukan koefisien pasar empiris.", "",
+        ]
     comparables = _as_rows(market.get("valid") or snapshot.get("comparables"))
     if comparables:
         lines += ["### Daftar Pembanding dan Indikator Harga per m²", "| Alamat lengkap | Harga penawaran | LT/LB (m²) | Harga/m² LB | Harga/m² LT | URL / sumber |", "|---|---:|---:|---:|---:|---|"]
@@ -457,12 +471,40 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
     lines += ["", "## 10. Risk Register: Risiko dan Mitigasi"]
     risks = _as_rows(snapshot.get("risk_register"))
     if risks:
-        lines += ["| Risiko | Probabilitas/Dampak | Cadangan | Mitigasi |", "|---|---:|---:|---|"]
+        lines += ["| Risiko | Probabilitas/Dampak | Cadangan | Diskon exit | Tambahan holding | Dasar dampak | Mitigasi |", "|---|---:|---:|---:|---:|---|---|"]
         for risk in risks[:40]:
-            lines.append(f"| {risk.get('risk_description') or '—'} | {risk.get('probability_1_5', '—')}/{risk.get('impact_1_5', '—')} | {idr(risk.get('cost_reserve'))} | {risk.get('mitigation') or '—'} |")
+            lines.append(f"| {risk.get('risk_description') or '—'} | {risk.get('probability_1_5', '—')}/{risk.get('impact_1_5', '—')} | {idr(risk.get('cost_reserve'))} | {to_float(risk.get('exit_price_discount_pct')):.1f}% | {to_float(risk.get('holding_delay_months')):.1f} bln | {risk.get('impact_basis') or '—'} | {risk.get('mitigation') or '—'} |")
     else:
         lines.append("Tidak ada risiko yang dicatat pada snapshot.")
-    lines += ["", "## 11. Blocker dan Peringatan"]
+    location_intel = snapshot.get("location_intelligence") if isinstance(snapshot.get("location_intelligence"), dict) else {}
+    findings = _as_rows(location_intel.get("findings"))
+    if findings:
+        lines += ["", "### Location Intelligence dari Catatan Owner", "| Temuan | Prioritas | Tautan Risk Register | Status dampak | Status sumber |", "|---|---|---|---|---|"]
+        for finding in findings:
+            linked = finding.get("linked_risk_description") or "Belum ditautkan"
+            source_state = ", ".join(finding.get("verification_labels") or []) or "Owner note"
+            lines.append(f"| {finding.get('title')} | {finding.get('priority')} | {linked} | {finding.get('impact_status')} | {source_state} |")
+            for statement in finding.get("matched_owner_statements", [])[:3]:
+                lines.append(f"| ↳ {statement} |  |  |  |  |")
+    owner_tier = location_intel.get("owner_market_tier")
+    if owner_tier:
+        lines.append(f"Tier/positioning menurut Owner: **{owner_tier}** (klasifikasi Owner; belum diverifikasi independen).")
+    area_signals = _as_rows(location_intel.get("area_character_signals"))
+    if area_signals:
+        lines.append("Karakter kawasan yang diekstrak dari catatan Owner (bukan skor lokasi): " + "; ".join(str(x.get("characteristic")) + " — " + ", ".join(x.get("matched_terms") or []) for x in area_signals))
+    facilities = _as_rows(location_intel.get("facility_mentions"))
+    if facilities:
+        lines.append("Fasilitas yang disebut Owner (belum verifikasi independen): " + "; ".join(str(x.get("category")) + " — " + ", ".join(x.get("mentioned_terms") or []) for x in facilities))
+        for facility in facilities:
+            for proximity in _as_rows(facility.get("proximity_evidence")):
+                lines.append(f"- Kedekatan yang ditulis Owner: {proximity.get('term')} {proximity.get('raw')} ({proximity.get('type')}); bukan jarak rute/waktu tempuh yang diverifikasi sistem.")
+    personas = _as_rows(location_intel.get("buyer_persona_signals"))
+    if personas:
+        lines.append("Hipotesis persona pembeli dari catatan Owner (bukan bukti permintaan): " + "; ".join(str(x.get("persona")) for x in personas))
+    catalysts = _as_rows(location_intel.get("infrastructure_catalysts"))
+    if catalysts:
+        lines.append("Katalis infrastruktur yang disebut: " + "; ".join(str(x.get("statement")) + " [" + str(x.get("source_status")) + "]" for x in catalysts))
+    lines += ["", "Ekstraksi lokasi hanya membaca catatan Owner dan tidak membuktikan kebenaran eksternal. Fasilitas/persona tidak otomatis memberi premium harga. Diskon exit dan delay hanya diterapkan bila Owner mengisi angka beserta dasar dampak pada Risk Register. Cadangan risiko adalah buffer likuiditas dan bukan biaya aktual sampai digunakan.", "", "## 11. Blocker dan Peringatan"]
     lines += [f"- **Blocker:** {x}" for x in decision.get("blockers", [])] or ["- Tidak ada blocker utama yang tercatat."]
     lines += [f"- **Peringatan:** {x}" for x in decision.get("warnings", [])] or ["- Tidak ada peringatan tambahan."]
     brief = snapshot.get("ai_feasibility_brief") if isinstance(snapshot.get("ai_feasibility_brief"), dict) else {}
@@ -711,6 +753,15 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
         ["ARV konservatif", idr(market.get("conservative_exit"))], ["ARV dasar", idr(market.get("base_exit"))], ["ARV optimistis", idr(market.get("optimistic_exit"))],
         ["Limit per m² tanah", _price_per_sqm(p.get("auction_limit"), p.get("land_area"))], ["Limit per m² bangunan", _price_per_sqm(p.get("auction_limit"), p.get("building_area"))],
     ], widths=[3.4, 3.4])
+    raw_market = market.get("pre_risk_adjustment") if isinstance(market.get("pre_risk_adjustment"), dict) else {}
+    risk_adjustment = market.get("risk_register_exit_adjustment") if isinstance(market.get("risk_register_exit_adjustment"), dict) else {}
+    if risk_adjustment.get("applied"):
+        add_table(["Exit value", "Sebelum risiko", "Setelah risiko"], [
+            ["Konservatif", idr(raw_market.get("conservative_exit")), idr(market.get("conservative_exit"))],
+            ["Dasar", idr(raw_market.get("base_exit")), idr(market.get("base_exit"))],
+            ["Optimistis", idr(raw_market.get("optimistic_exit")), idr(market.get("optimistic_exit"))],
+        ], widths=[2.1, 2.4, 2.4])
+        doc.add_paragraph(f"Diskon gabungan Risk Register: {to_float(risk_adjustment.get('discount_pct')):.2f}%. Nilai sebelum/ sesudah ditampilkan agar Owner dapat menelusuri pengaruh input risiko.")
     comparables = _as_rows(market.get("valid") or snapshot.get("comparables"))
     if comparables:
         doc.add_heading("Daftar Pembanding dan Indikator Harga per m²", level=2)
@@ -913,8 +964,43 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
     heading = doc.add_heading("10. Risiko dan Mitigasi", level=1)
     risk_items = _as_rows(snapshot.get("risk_register"))
     if risk_items:
-        add_table(["Risiko", "Probabilitas / Dampak", "Cadangan kas tambahan", "Mitigasi"], [[str(r.get("risk_description") or "Risiko"), f"{r.get('probability_1_5', '—')} / {r.get('impact_1_5', '—')}", idr(r.get("cost_reserve")), str(r.get("mitigation") or "—")] for r in risk_items[:20]], widths=[2.05, 1.0, 1.15, 2.6])
-    doc.add_paragraph("Cadangan Risk Register bersifat tambahan di luar contingency RAB dan cadangan kondisi tersembunyi. Pastikan setiap reserve hanya membiayai lingkup risiko yang berbeda agar tidak terjadi double counting. Cadangan belum terpakai adalah buffer likuiditas, bukan biaya aktual.")
+        add_table(
+            ["Risiko", "Prob/Dampak", "Cadangan", "Diskon exit", "Delay (bln)", "Dasar dampak", "Mitigasi"],
+            [[str(r.get("risk_description") or "Risiko"), f"{r.get('probability_1_5', '—')} / {r.get('impact_1_5', '—')}", idr(r.get("cost_reserve")), f"{to_float(r.get('exit_price_discount_pct')):.1f}%", f"{to_float(r.get('holding_delay_months')):.1f}", str(r.get("impact_basis") or "—"), str(r.get("mitigation") or "—")] for r in risk_items[:20]],
+            widths=[1.45, 0.65, 0.75, 0.65, 0.55, 1.2, 1.55],
+        )
+    else:
+        doc.add_paragraph("Tidak ada risiko yang dicatat pada snapshot.")
+    location_intel = snapshot.get("location_intelligence") if isinstance(snapshot.get("location_intelligence"), dict) else {}
+    location_findings = _as_rows(location_intel.get("findings"))
+    if location_findings:
+        doc.add_heading("Location Intelligence dari Catatan Owner", level=2)
+        add_table(
+            ["Temuan", "Prioritas", "Tautan Risk Register", "Status dampak", "Keterangan Owner"],
+            [[str(x.get("title")), str(x.get("priority")), str(x.get("linked_risk_description") or "Belum ditautkan"), str(x.get("impact_status")), "; ".join(x.get("matched_owner_statements") or [])] for x in location_findings[:10]],
+            widths=[1.15, 0.55, 1.45, 0.9, 2.75],
+        )
+    owner_tier = location_intel.get("owner_market_tier")
+    if owner_tier:
+        doc.add_paragraph(f"Tier/positioning menurut Owner: {owner_tier} (klasifikasi Owner; belum diverifikasi independen).")
+    area_signals = _as_rows(location_intel.get("area_character_signals"))
+    if area_signals:
+        doc.add_paragraph("Karakter kawasan dari catatan Owner (bukan skor lokasi): " + "; ".join(str(x.get("characteristic")) + " — " + ", ".join(x.get("matched_terms") or []) for x in area_signals))
+    facilities = _as_rows(location_intel.get("facility_mentions"))
+    if facilities:
+        doc.add_paragraph("Fasilitas yang disebut Owner (belum diverifikasi independen): " + "; ".join(str(x.get("category")) + " — " + ", ".join(x.get("mentioned_terms") or []) for x in facilities))
+        for facility in facilities:
+            for proximity in _as_rows(facility.get("proximity_evidence")):
+                doc.add_paragraph(f"Kedekatan yang ditulis Owner: {proximity.get('term')} {proximity.get('raw')} ({proximity.get('type')}); bukan jarak rute/waktu tempuh yang diverifikasi sistem.", style="List Bullet")
+    personas = _as_rows(location_intel.get("buyer_persona_signals"))
+    if personas:
+        doc.add_paragraph("Hipotesis persona pembeli dari catatan Owner (bukan bukti permintaan): " + "; ".join(str(x.get("persona")) for x in personas))
+    risk_summary = snapshot.get("risk_summary") if isinstance(snapshot.get("risk_summary"), dict) else {}
+    doc.add_paragraph(
+        f"Penyesuaian eksplisit Risk Register: diskon exit {to_float(risk_summary.get('exit_price_discount_pct')):.2f}% dan tambahan holding {to_float(risk_summary.get('holding_delay_months')):.1f} bulan. "
+        "Hanya dampak pada risiko aktif yang diisi Owner beserta dasar tertulis yang diterapkan; tidak ada koefisien lokasi otomatis. "
+        "Cadangan Risk Register bersifat tambahan di luar contingency RAB dan cadangan kondisi tersembunyi; pastikan tidak ada double counting. Cadangan belum terpakai adalah buffer likuiditas, bukan biaya aktual."
+    )
 
     doc.add_heading("11. Blocker dan Peringatan", level=1)
     for label, values in (("Blocker", decision.get("blockers", [])), ("Peringatan", decision.get("warnings", []))):
