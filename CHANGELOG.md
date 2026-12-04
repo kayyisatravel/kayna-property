@@ -1,3 +1,23 @@
+## [1.0.30.4] - 2026-12-04
+
+### Added
+- Split saved auction properties into a current/undated primary selector and a separate expired-auction archive selector. Expired properties remain stored and can still be loaded from the archive when needed.
+- Added regression coverage for past, current-day, future, and legacy-payload auction dates.
+
+### Fixed
+- Upcoming dashboard agenda no longer displays auction dates that have passed.
+- Stale deposit deadlines are excluded from the upcoming agenda even when the auction itself remains in the future.
+- Dates are evaluated against the application-local Asia/Jakarta date; auction dates occurring today remain visible.
+
+### Compatibility
+- No Google Sheets schema/header migration and no record deletion.
+- Objects without an auction date remain visible in the primary selector so incomplete records are not hidden.
+
+### Verification
+- Full pytest suite: 373 passed, 0 failed.
+- Python compileall: passed.
+- Patch ZIP integrity and prohibited-file checks: passed.
+
 ## [1.0.30.3] - 2026-12-04
 
 ### Added
@@ -635,3 +655,7 @@
 - Automatic payment deadline using five working days after ordinary auctions under PMK 122/2023 Article 88, with regulatory exceptions and a 2026–2027 Indonesian non-working-day calendar.
 - Explicit KPKNL payment deadline takes precedence over the calculated deadline.
 - Payment deadline basis and KPKNL source filename are carried into the saved property record and Investment Proposal.
+
+# PFMS V1.0.30.5 — ChatGPT Direct Intake & Price Reference Sync
+
+Adds a ChatGPT-first workflow: a canonical JSON payload wrapped in PFMS markers is validated directly by Python with no second Gemini parsing call. Adds missing auction/survey mappings and structured external RAB unit-price references, which remain unapproved until Owner verification. Keeps Gemini narrative fallback for older workflows. Python remains the only calculation authority for effective RAB and underwriting.

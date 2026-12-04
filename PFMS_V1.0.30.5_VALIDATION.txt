@@ -1,0 +1,30 @@
+PFMS V1.0.30.5 — LOCAL VALIDATION REPORT
+Date: 2026-12-04 (Asia/Jakarta)
+Base version: V1.0.30.4
+Target version: V1.0.30.5
+
+RESULTS
+- Full regression suite: 386 passed, 0 failed (29.19 seconds).
+- Python compileall: passed.
+- Canonical ChatGPT prompt JSON shape: parsed with json.loads and validated by InitialAnalysisExtraction Pydantic model.
+- Prompt schema root sections: 12.
+- BoQ schema fields: 24, including source price unit and source provenance fields.
+- Direct ChatGPT parser: validates canonical JSON with no Gemini API call.
+- Malformed JSON / marker behavior: fail-closed tests passed.
+- Comparable source association: tests cover listing price quote, platform, URL and candidate status.
+- Facility/risk source URL provenance: tests passed.
+- External RAB rate controls: tests cover Owner approval, exact quoted Rp amount, matching source/work unit, official-source requirements, source inclusion flags, changed-reference approval reset, and SSH material-only restrictions.
+- Survey and risk mapping, RAB editor and investment-report generation tests passed.
+- Full-source ZIP integrity: passed (203 entries).
+- Patch-only ZIP integrity: passed (19 entries).
+- Forbidden release files: 0 in both archives.
+
+SCOPE LIMITATIONS
+- Live Streamlit deployment was not executed.
+- Live Google Sheets and Drive integration were not executed.
+- Gemini fallback and other Gemini-powered features were not live-tested.
+- ChatGPT external-source claims are not independently verified by the PFMS parser. Python validates JSON shape and internal evidence/URL consistency only; Owner must open and verify cited sources before applying.
+- SSH/HSPK/AHSP references remain pending until Owner reviews evidence, source unit, scope, year, page/code and included material/labor/equipment.
+
+NO-CREDENTIALS CHECK
+- Release archives do not contain .streamlit/secrets.toml, .env, *.pyc, __pycache__, or .pytest_cache.

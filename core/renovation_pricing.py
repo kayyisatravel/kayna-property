@@ -107,10 +107,11 @@ def apply_regional_screening_rates(rows: list[dict[str, Any]]) -> list[dict[str,
         row = dict(original)
         # A deliberate user override is locked across recalculation and future
         # parser passes. New catalogue versions must never silently overwrite it.
+        source_label = str(row.get("price_source") or "").strip().lower()
         is_manual_override = (
-            str(row.get("price_source") or "").strip().lower().startswith("override manual pengguna")
-            and any(row.get(k) not in (None, "") for k in ("unit_cost_low", "unit_cost", "unit_cost_high"))
-        )
+            source_label.startswith("override manual pengguna")
+            or source_label.startswith("rujukan harga eksternal disetujui owner:")
+        ) and any(row.get(k) not in (None, "") for k in ("unit_cost_low", "unit_cost", "unit_cost_high"))
         if is_manual_override:
             row["manual_price_locked"] = True
             row.setdefault("price_book_version", PRICE_CATALOG_VERSION)

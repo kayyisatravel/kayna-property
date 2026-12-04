@@ -17,14 +17,46 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from services.gemini_parser import _client_call, _classify_source_url_scope, _standard_optional_date
 from core.renovation_pricing import apply_regional_screening_rates
 
-PARSER_SCHEMA_VERSION = "INITIAL_ANALYSIS_V1.0.30.2"
+PARSER_SCHEMA_VERSION = "INITIAL_ANALYSIS_V1.0.30.5"
 
 
 def initial_analysis_cache_key(report_text: str, model: str) -> str:
     """Stable cache key for identical text + exact parser schema/model."""
     text_hash = hashlib.sha256(str(report_text or "").strip().encode("utf-8")).hexdigest()
-    material = f"{PARSER_SCHEMA_VERSION}|{str(model or '').strip()}|{text_hash}"
+    parser_label = "CHATGPT_STRUCTURED_V1.0.30.5" if "<<<PFMS_V1.0.30.5_DATA_START>>>" in str(report_text or "") else str(model or "").strip()
+    material = f"{PARSER_SCHEMA_VERSION}|{parser_label}|{text_hash}"
     return hashlib.sha256(material.encode("utf-8")).hexdigest()
+
+
+CHATGPT_DATA_START = "<<<PFMS_V1.0.30.5_DATA_START>>>"
+CHATGPT_DATA_END = "<<<PFMS_V1.0.30.5_DATA_END>>>"
+
+
+def has_chatgpt_structured_payload(report_text: str) -> bool:
+    text = str(report_text or "")
+    return CHATGPT_DATA_START in text and CHATGPT_DATA_END in text
+
+
+def _extract_chatgpt_structured_payload(report_text: str) -> dict[str, Any] | None:
+    """Read the canonical ChatGPT JSON block without making a second AI call."""
+    text = str(report_text or "")
+    start_count, end_count = text.count(CHATGPT_DATA_START), text.count(CHATGPT_DATA_END)
+    if not start_count and not end_count:
+        return None
+    if start_count != 1 or end_count != 1:
+        raise ValueError("Blok data PFMS harus muncul tepat satu kali dan memiliki penanda START/END yang lengkap.")
+    start = text.index(CHATGPT_DATA_START) + len(CHATGPT_DATA_START)
+    end = text.index(CHATGPT_DATA_END)
+    if end <= start:
+        raise ValueError("Urutan penanda blok data PFMS tidak benar.")
+    import json
+    try:
+        payload = json.loads(text[start:end].strip())
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"JSON ChatGPT tidak valid pada baris {exc.lineno}, kolom {exc.colno}: {exc.msg}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Blok data PFMS harus berupa satu objek JSON.")
+    return payload
 
 
 class _Schema(BaseModel):
@@ -41,6 +73,7 @@ class InitialProperty(_Schema):
     auction_office: Optional[str] = None
     seller: Optional[str] = None
     auction_type: Optional[str] = None
+    bid_method: Optional[str] = None
     auction_date: Optional[str] = None
     auction_time: Optional[str] = None
     auction_url: Optional[str] = None
@@ -89,6 +122,7 @@ class InitialFacility(_Schema):
     duration_minutes: Optional[float] = Field(default=None, ge=0)
     travel_mode: Optional[str] = None
     evidence_quote: Optional[str] = None
+    source_url: Optional[str] = None
     verification_status: Optional[str] = None
 
 
@@ -115,6 +149,7 @@ class InitialRisk(_Schema):
     holding_delay_months: Optional[float] = Field(default=None, ge=0, le=36)
     mitigation: Optional[str] = None
     evidence_quote: Optional[str] = None
+    source_url: Optional[str] = None
 
 
 class InitialSurvey(_Schema):
@@ -132,6 +167,13 @@ class InitialSurvey(_Schema):
     renovation_category: Optional[str] = None
     renovation_days_min: Optional[float] = None
     renovation_days_max: Optional[float] = None
+    building_age_years: Optional[float] = Field(default=None, ge=0)
+    structure_assessment_notes: Optional[str] = None
+    interior_notes: Optional[str] = None
+    utility_status: Optional[str] = None
+    flood_history: Optional[str] = None
+    occupancy_status_claim: Optional[str] = None
+    inspection_source: Optional[str] = None
 
 
 class InitialComparable(_Schema):
@@ -195,6 +237,20 @@ class InitialBoqItem(_Schema):
     priority: Optional[str] = None
     evidence_basis: Optional[str] = None
     notes: Optional[str] = None
+    reference_unit_rate_low: Optional[int] = Field(default=None, ge=0)
+    reference_unit_rate: Optional[int] = Field(default=None, ge=0)
+    reference_unit_rate_high: Optional[int] = Field(default=None, ge=0)
+    reference_price_unit: Optional[str] = None
+    reference_price_source_type: Optional[str] = None
+    reference_price_document: Optional[str] = None
+    reference_price_year: Optional[str] = None
+    reference_price_url: Optional[str] = None
+    reference_price_page_or_code: Optional[str] = None
+    reference_price_evidence: Optional[str] = None
+    reference_price_scope: Optional[str] = None
+    reference_includes_material: Optional[str] = None
+    reference_includes_labor: Optional[str] = None
+    reference_includes_equipment: Optional[str] = None
 
 
 class InitialBuyerDemand(_Schema):
@@ -220,6 +276,7 @@ class InitialEvidence(_Schema):
     quote: str
     classification: Optional[str] = None
     confidence: Optional[str] = None
+    source_url: Optional[str] = None
 
 
 class InitialAnalysisExtraction(_Schema):
@@ -429,10 +486,13 @@ def _duration_from_text(text: str) -> float | None:
     return None
 
 
-def _normalise_facility(raw: dict[str, Any], source_text: str = "") -> dict[str, Any]:
+def _normalise_facility(raw: dict[str, Any], source_text: str = "", allowed_urls: set[str] | None = None) -> dict[str, Any]:
     name = _normalise_text(raw.get("name"))
     evidence = _normalise_text(raw.get("evidence_quote"))
     evidence_supported = bool(evidence and _quote_supported(evidence, source_text))
+    allowed_urls = allowed_urls or set()
+    raw_url = _normalise_text(raw.get("source_url"))
+    source_url = raw_url if raw_url in allowed_urls and evidence_supported and _url_is_locally_linked(raw_url, evidence, source_text) else ""
     distance = raw.get("distance_m")
     try:
         distance = float(distance) if distance is not None and float(distance) >= 0 else None
@@ -474,6 +534,7 @@ def _normalise_facility(raw: dict[str, Any], source_text: str = "") -> dict[str,
         "unverified_duration_claim_minutes": raw_duration_claim if duration is None and raw_duration_claim is not None else None,
         "travel_mode": _normalise_text(raw.get("travel_mode")),
         "evidence_quote": evidence,
+        "source_url": source_url,
         "verification_status": verification_status,
         "evidence_supported_by_input": evidence_supported,
     }
@@ -518,7 +579,7 @@ def _quote_contains_months(quote: str, value: Any) -> bool:
     return False
 
 
-def _normalise_risk(raw: dict[str, Any], source: str) -> dict[str, Any]:
+def _normalise_risk(raw: dict[str, Any], source: str, allowed_urls: set[str] | None = None) -> dict[str, Any]:
     title = _normalise_text(raw.get("title")) or "Risiko yang perlu ditinjau"
     description = _normalise_text(raw.get("description"))
     severity = _normalise_text(raw.get("reported_severity"))
@@ -526,7 +587,12 @@ def _normalise_risk(raw: dict[str, Any], source: str) -> dict[str, Any]:
         description = (f"Tingkat menurut laporan: {severity}. " + description).strip()
     quote = _normalise_text(raw.get("evidence_quote"))
     supported = _quote_supported(quote, source) if quote else False
+    allowed_urls = allowed_urls or set()
+    raw_url = _normalise_text(raw.get("source_url"))
+    source_url = raw_url if raw_url in allowed_urls and supported and _url_is_locally_linked(raw_url, quote, source) else ""
     basis = quote if supported else "Diekstrak dari laporan analisis awal; kutipan sumber belum dapat dicocokkan secara otomatis."
+    if source_url:
+        basis = (basis + " | Sumber: " + source_url).strip(" |")
     # Numeric risk scores and financial effects are accepted only when the
     # submitted text includes a matching, labeled numeric quote. Severity words
     # such as LOW/MEDIUM/HIGH never become numeric scores by inference.
@@ -771,7 +837,7 @@ def _normalise_comparable(raw: dict[str, Any], idx: int, source: str, allowed_ur
     }
 
 
-def _normalise_boq(raw: dict[str, Any], index: int) -> dict[str, Any]:
+def _normalise_boq(raw: dict[str, Any], index: int, source_text: str = "", allowed_urls: set[str] | None = None) -> dict[str, Any]:
     qty = raw.get("quantity")
     low = raw.get("quantity_low")
     high = raw.get("quantity_high")
@@ -799,6 +865,41 @@ def _normalise_boq(raw: dict[str, Any], index: int) -> dict[str, Any]:
         notes = (notes + " Basis bukti dari laporan: " + source_basis).strip()
     if low is not None or high is not None:
         notes = (notes + f" Rentang kuantitas sumber: {low if low is not None else '—'}–{high if high is not None else '—'} {unit}; tinjau sebelum biaya final.").strip()
+    # External/official price references are retained separately from the
+    # effective unit_cost used by underwriting. ChatGPT cannot approve a rate.
+    allowed_urls = allowed_urls or set()
+    ref_low = _money_positive(raw.get("reference_unit_rate_low"))
+    ref_base = _money_positive(raw.get("reference_unit_rate"))
+    ref_high = _money_positive(raw.get("reference_unit_rate_high"))
+    ref_url_raw = _normalise_text(raw.get("reference_price_url"))
+    ref_url = ref_url_raw if ref_url_raw in allowed_urls else ""
+    ref_evidence = _normalise_text(raw.get("reference_price_evidence"))
+    ref_evidence_supported = bool(ref_evidence and _quote_supported(ref_evidence, source_text))
+    if ref_url and not (ref_evidence_supported and _url_is_locally_linked(ref_url, ref_evidence, source_text)):
+        ref_url = ""
+    ref_doc = _normalise_text(raw.get("reference_price_document"))
+    ref_type_raw = _normalise_text(raw.get("reference_price_source_type")).lower()
+    ref_type_aliases = {
+        "ssh": "SSH resmi — material", "ssh resmi": "SSH resmi — material", "ssh resmi material": "SSH resmi — material",
+        "hspk": "HSPK resmi — pekerjaan", "hspk resmi": "HSPK resmi — pekerjaan", "hspk resmi pekerjaan": "HSPK resmi — pekerjaan",
+        "ahsp": "AHSP — analisis turunan", "analisis ahsp": "AHSP — analisis turunan",
+        "quotation": "Quotation kontraktor", "quotation kontraktor lokal": "Quotation kontraktor",
+        "survei pasar": "Survei toko/pasar lokal", "survei toko lokal": "Survei toko/pasar lokal",
+        "pricebook pfms": "Pricebook PFMS", "tidak tersedia": "Tidak tersedia",
+    }
+    ref_type = ref_type_aliases.get(ref_type_raw, _normalise_text(raw.get("reference_price_source_type")) or "Tidak tersedia")
+    ref_scope = _normalise_text(raw.get("reference_price_scope"))
+    if ref_low is not None and ref_high is not None and ref_low > ref_high:
+        notes = (notes + " Rentang harga referensi terbalik; batas rendah/tinggi dikosongkan.").strip()
+        ref_low = ref_high = None
+    ref_status = "Belum diperiksa" if any((ref_low, ref_base, ref_high, ref_doc, ref_evidence, ref_url_raw)) else "Tidak tersedia"
+    if ref_url_raw and not ref_url:
+        notes = (notes + " URL rujukan harga tidak ditemukan secara persis dalam teks laporan; perlu diperiksa Owner.").strip()
+    if any((ref_low, ref_base, ref_high)) and not ref_evidence_supported:
+        notes = (notes + " Harga referensi dipertahankan sebagai kandidat, tetapi kutipan belum cocok dengan teks input.").strip()
+    if (ref_low is not None or ref_base is not None or ref_high is not None) and (not ref_doc or not ref_evidence):
+        notes = (notes + " Harga referensi belum memiliki dokumen dan kutipan lengkap; tidak boleh diterapkan ke biaya proyek.").strip()
+
     raw_priority = _normalise_text(raw.get("priority")).lower()
     priority_aliases = {
         "wajib": "Wajib", "mandatory": "Wajib", "required": "Wajib",
@@ -833,6 +934,22 @@ def _normalise_boq(raw: dict[str, Any], index: int) -> dict[str, Any]:
         ),
         "confidence": "Sedang" if qty is not None and unit else "Rendah",
         "notes": notes,
+        "reference_unit_rate_low": ref_low,
+        "reference_unit_rate": ref_base,
+        "reference_unit_rate_high": ref_high,
+        "reference_price_unit": _normalise_text(raw.get("reference_price_unit")),
+        "reference_price_source_type": ref_type,
+        "reference_price_document": ref_doc,
+        "reference_price_year": _normalise_text(raw.get("reference_price_year")),
+        "reference_price_url": ref_url,
+        "reference_price_page_or_code": _normalise_text(raw.get("reference_price_page_or_code")),
+        "reference_price_evidence": ref_evidence,
+        "reference_price_scope": ref_scope,
+        "reference_includes_material": raw.get("reference_includes_material"),
+        "reference_includes_labor": raw.get("reference_includes_labor"),
+        "reference_includes_equipment": raw.get("reference_includes_equipment"),
+        "reference_price_evidence_supported": ref_evidence_supported,
+        "reference_price_verification_status": ref_status,
     }
 
 
@@ -890,6 +1007,8 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
         quote = _normalise_text(item.get("quote"))
         supported = _quote_supported(quote, source_text)
         row = dict(item)
+        raw_url = _normalise_text(item.get("source_url"))
+        row["source_url"] = raw_url if raw_url in allowed_urls and supported and _url_is_locally_linked(raw_url, quote, source_text) else None
         row["quote_supported_by_input"] = bool(supported)
         evidence.append(row)
         if not supported:
@@ -918,7 +1037,7 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
     risk_rows = []
     for raw in data.get("risks") or []:
         if _normalise_text(raw.get("title")):
-            normalized_risk = _normalise_risk(raw, source_text)
+            normalized_risk = _normalise_risk(raw, source_text, allowed_urls)
             risk_rows.append(normalized_risk)
             if not normalized_risk.get("numeric_claims_supported"):
                 evidence_warnings.append(f"Dampak numerik risiko '{normalized_risk.get('risk_description', '').split(':', 1)[0]}' tidak didukung kutipan bernilai yang cocok; skor/discount/cadangan/delay terkait dikosongkan.")
@@ -926,14 +1045,14 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
     boq_rows = []
     for i, raw in enumerate(data.get("boq") or [], start=1):
         if _normalise_text(raw.get("work_item")):
-            boq_row = _normalise_boq(raw, i)
+            boq_row = _normalise_boq(raw, i, source_text, allowed_urls)
             if "terbalik" in str(boq_row.get("notes") or "").lower():
                 evidence_warnings.append(f"Rentang kuantitas BoQ '{boq_row.get('work_item')}' terbalik dan dikosongkan; verifikasi volume.")
             boq_rows.append(boq_row)
     # Pricebook rates are deterministic Python output. Unknown custom work stays unpriced.
     boq_rows = apply_regional_screening_rates(boq_rows)
 
-    facilities = [_normalise_facility(x, source_text) for x in location.get("facilities") or [] if _normalise_text(x.get("name"))]
+    facilities = [_normalise_facility(x, source_text, allowed_urls) for x in location.get("facilities") or [] if _normalise_text(x.get("name"))]
     for facility in facilities:
         if facility.get("unverified_distance_claim_m") is not None or facility.get("unverified_duration_claim_minutes") is not None or (not facility.get("evidence_supported_by_input") and (facility.get("distance_text") or facility.get("evidence_quote"))):
             evidence_warnings.append(f"Jarak/waktu fasilitas {facility.get('name')} tidak memiliki kutipan angka yang cocok dengan input; angka kandidat ditahan dari field aksesibilitas untuk verifikasi manual.")
@@ -979,6 +1098,8 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
             "risks": len(risk_rows),
             "facilities": len(facilities),
             "boq_items": len(boq_rows),
+            "boq_items_with_reference_rate": sum(1 for row in boq_rows if row.get("reference_unit_rate")),
+            "boq_reference_rates_pending": sum(1 for row in boq_rows if row.get("reference_unit_rate") and row.get("reference_price_verification_status") != "Terverifikasi Owner"),
             "evidence": len(evidence),
         },
         "renovation_months_hint": _month_from_days(survey.get("renovation_days_min"), survey.get("renovation_days_max")),
@@ -993,6 +1114,19 @@ def parse_initial_analysis_report(api_key: str, report_text: str, model: str) ->
     if len(text) > 100_000:
         raise ValueError("Teks laporan melebihi 100.000 karakter. Ringkas atau pecah lampiran; jangan membuang bagian penting tanpa ditinjau.")
 
+    direct_payload = _extract_chatgpt_structured_payload(text)
+    if direct_payload is not None:
+        try:
+            parsed = InitialAnalysisExtraction.model_validate(direct_payload)
+        except Exception as exc:
+            raise RuntimeError(f"Blok data ChatGPT tidak sesuai schema PFMS V1.0.30.5. Tidak ada data yang diterapkan: {exc}") from exc
+        return normalize_initial_analysis(
+            parsed.model_dump(), text, model="ChatGPT structured payload V1.0.30.5",
+            usage={"mode": "direct_json_validation", "api_calls": 0, "retry_attempts": 0},
+        )
+    if not api_key:
+        raise RuntimeError("Laporan tidak memiliki blok data ChatGPT PFMS V1.0.30.5 dan GEMINI_API_KEY tidak tersedia. Gunakan template ChatGPT terbaru atau aktifkan Gemini fallback.")
+
     prompt = f"""Anda adalah mesin EKSTRAKSI DATA untuk PFMS, bukan pemberi keputusan investasi. Baca laporan analisa awal berikut dan ekstrak data yang SECARA EKSPLISIT tersedia ke JSON sesuai schema.
 
 ATURAN WAJIB:
@@ -1005,7 +1139,7 @@ ATURAN WAJIB:
 6. Luas dalam rentang: isi low/high dan isi nilai utama hanya bila tercantum jelas; jangan menganggap perkiraan LB sebagai luas terukur. Jangan hilangkan label estimasi.
 7. Pada risiko, severity LOW/MEDIUM/HIGH boleh diekstrak sebagai label laporan. Probability 1-5, impact 1-5, cadangan biaya, diskon exit dan delay holding hanya boleh diisi bila nilai numerik tersebut dinyatakan eksplisit beserta dasar yang jelas. Jangan mengubah label sedang menjadi skor 3.
 8. Status penghuni tidak boleh disimpulkan kosong hanya dari gerbang terkunci/foto/spanduk. Masukkan sebagai occupancy_evidence dan biarkan status konfirmasi menjadi Belum Survei.
-9. BoQ: pertahankan nama pekerjaan, volume, rentang, dan satuan sebagaimana tertulis. Jangan mengarang volume atau harga satuan. Harga satuan akan diisi Python Pricebook bila ada pasangan aman.
+9. BoQ: pertahankan nama pekerjaan, volume, rentang, dan satuan sebagaimana tertulis. Jangan mengarang volume atau harga satuan efektif. Jika laporan menyediakan rujukan harga yang jelas, isi reference_unit_rate*, reference_price_source_type/document/year/url/page_or_code/evidence/scope dan termasuk bahan/upah/alat. Jangan pernah memasukkan harga referensi AI ke unit_cost. Semua referensi dimulai dengan status Belum diperiksa oleh Owner.
 10. Rentang harga rekomendasi analis (AS-IS/AFTER REPAIR) adalah VALUATION GUIDANCE dari laporan, bukan hasil FMV/ARV final PFMS. Jangan mengganti labelnya.
 11. Temukan konflik angka/tanggal/luas/sumber dan masukkan ke conflicts. Informasi yang belum ada/verifikasi yang masih dibutuhkan masukkan ke missing_or_unverified.
 12. Keluarkan maksimal 30 pembanding, 30 risiko, 40 fasilitas, 60 item BoQ, dan 60 evidence item. Jika dokumen lebih panjang, prioritaskan item yang eksplisit dan jelaskan pembatasan dalam general_notes.
@@ -1013,11 +1147,11 @@ ATURAN WAJIB:
 
 KELUARAN YANG DIBUTUHKAN:
 - property: identitas objek, alamat, data lelang, hak/sertifikat, luas, spesifikasi, koordinat.
-- survey: kondisi fisik, indikasi occupancy, ukuran jalan, akses, temuan visual, durasi renovasi.
+- survey: kondisi fisik, indikasi occupancy, ukuran jalan, akses, temuan visual, durasi renovasi, usia bangunan dan catatan interior/utilitas/banjir/struktur bila eksplisit. Map occupancy_status_claim, inspection_source, structure_assessment_notes, interior_notes, utility_status, flood_history.
 - location: tier, karakter, fasilitas dengan jarak/waktu, katalis infrastruktur.
 - risks: risiko + tingkat yang dilaporkan + mitigasi.
 - comparables: setiap unit listing individual, bukan satu segmen agregat. Field access/access_detail diisi hanya bila tertulis.
-- boq: item pekerjaan dan kuantitas.
+- boq: item pekerjaan, kuantitas, dan referensi harga yang terpisah dari harga satuan efektif.
 - buyer_demand: persona pembeli, motivasi, nilai jual utama, positioning, kemampuan bayar dan objection yang memang disebut.
 - valuation_guidance: rentang rekomendasi analis awal.
 - evidence: field_path, quote, classification, confidence.

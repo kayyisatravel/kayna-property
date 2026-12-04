@@ -106,8 +106,9 @@ def test_rab_has_total_row_and_item_work_duration_same_estimator_basis():
     text = doc_text(doc)
     assert "TOTAL" in text and "Total RAB dasar" in text
     assert "Durasi C/D/K" in text
-    assert "Harga satuan (Rp)" in text
-    assert "Subtotal dasar (Rp)" in text
+    assert "Harga efektif (Rp)" in text
+    assert "Ref. harga (Rp)" in text
+    assert "Subtotal (Rp)" in text
     assert "2.975.000" in text
     assert "5.675.000" in text
     assert "critical path" in text.lower()

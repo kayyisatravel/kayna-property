@@ -158,6 +158,7 @@ def form_state_from_input_data(data: dict[str, Any] | None, latest_analysis: dic
         "na_office": _pick(prop, keys=("auction_office", "auction_kpknl", "kpknl"), default=""),
         "na_seller": _pick(prop, keys=("seller", "penjual", "kreditur"), default=""),
         "na_auction_type": _pick(prop, keys=("auction_type", "jenis_lelang"), default=""),
+        "na_bid_method": _pick(prop, keys=("bid_method", "auction_method", "cara_penawaran"), default=""),
         "na_auction_date": _pick(prop, keys=("auction_date", "tanggal_lelang"), default=""),
         "na_auction_time": _pick(prop, keys=("auction_time", "jam_lelang"), default=""),
         "na_auction_url": _pick(prop, keys=("auction_url", "url_lelang"), default=""),

@@ -23,9 +23,9 @@ PROPERTY_FIELD_MAP = {
     "lot_code": "na_lot_code", "name": "na_name", "complex_name": "na_complex",
     "address": "na_address", "district": "na_district", "province": "na_province",
     "auction_office": "na_office", "seller": "na_seller", "auction_type": "na_auction_type",
-    "auction_date": "na_auction_date", "auction_time": "na_auction_time",
+    "bid_method": "na_bid_method", "auction_date": "na_auction_date", "auction_time": "na_auction_time",
     "auction_url": "na_auction_url", "auction_limit": "na_limit", "deposit_amount": "na_deposit",
-    "bid_increment": "na_increment", "deposit_deadline": "na_deposit_deadline",
+    "bid_increment": "na_increment", "deposit_deadline": "na_deposit_deadline", "payment_deadline": "na_payment_deadline",
     "certificate_type": "na_certificate", "certificate_no": "na_certificate_no",
     "rights_expiry": "na_rights_expiry", "land_area": "na_land", "building_area": "na_building",
     "njop": "na_njop", "bedrooms": "na_bedrooms", "bathrooms": "na_bathrooms",
@@ -221,6 +221,8 @@ def _build_location_context(location: dict[str, Any], buyer_demand: dict[str, An
                 parts.append(f"{float(item['duration_minutes']):g} menit")
             if item.get("travel_mode"):
                 parts.append(str(item["travel_mode"]))
+            if item.get("source_url"):
+                parts.append("Sumber: " + str(item["source_url"]))
             lines.append("- " + " — ".join(parts))
     catalysts = [str(x).strip() for x in location.get("infrastructure_catalysts") or [] if str(x).strip()]
     if catalysts:
@@ -312,6 +314,18 @@ def build_initial_analysis_patch(parsed: dict[str, Any], current_state: dict[str
         cat = _normalise_renovation_category(survey.get("renovation_category"))
         if overwrite or not _has_value(state.get("na_renovation_category")):
             patch["na_renovation_category"] = cat
+    building_age = survey.get("building_age_years")
+    if building_age is not None and (overwrite or not _has_value(state.get("na_building_age_years"))):
+        try:
+            age_value = float(building_age)
+            if isfinite(age_value) and age_value >= 0:
+                patch["na_building_age_years"] = age_value
+        except (TypeError, ValueError):
+            warnings.append("Usia bangunan tidak berupa angka yang valid; perlu verifikasi Owner.")
+    structure_note = str(survey.get("structure_assessment_notes") or "").strip()
+    if structure_note and (overwrite or not _has_value(state.get("na_structure_assessment_notes"))):
+        patch["na_structure_assessment_notes"] = structure_note
+    # AI observation must never tick Owner/engine structural-verification flags.
     if survey.get("interior_inspected") is True and (overwrite or not state.get("na_interior_inspected")):
         patch["na_interior_inspected"] = True
     # Structural safety and legal verification flags are intentionally never set
@@ -325,6 +339,16 @@ def build_initial_analysis_patch(parsed: dict[str, Any], current_state: dict[str
         patch["na_facade_manual"] = facade_text
         patch["na_facade_ai"] = facade_text
     survey_notes = [str(survey.get("survey_notes") or "").strip()]
+    for label, key in (
+        ("Catatan interior", "interior_notes"),
+        ("Kondisi utilitas", "utility_status"),
+        ("Riwayat banjir/genangan", "flood_history"),
+        ("Klaim status penghuni", "occupancy_status_claim"),
+        ("Sumber pemeriksaan", "inspection_source"),
+    ):
+        value = str(survey.get(key) or "").strip()
+        if value:
+            survey_notes.append(f"{label}: {value}")
     road_low, road_high = survey.get("road_width_min_m"), survey.get("road_width_max_m")
     if road_low is not None or road_high is not None:
         survey_notes.append(
@@ -428,7 +452,8 @@ def build_initial_analysis_patch(parsed: dict[str, Any], current_state: dict[str
             "category": category or "Auto sesuai kondisi umum",
             "category_basis": "Diekstrak dari laporan analisa awal; tinjau klasifikasi Owner.",
             "editor_rows": boq_frame.to_dict(orient="records"),
-            "assumptions": ["Harga satuan berasal dari Pricebook Python bila ada; Gemini tidak mengisi harga satuan.", "Item yang tidak tercakup Pricebook tetap tidak dihargai sampai ada quotation atau override manual."],
+            "assumptions": ["Harga efektif proyek hanya berasal dari Pricebook Python atau override yang disetujui Owner.", "Harga referensi dari ChatGPT disimpan terpisah dan tidak menjadi unit_cost sebelum Owner mengubah status menjadi Terverifikasi Owner."],
+            "reference_rate_pending_count": sum(1 for r in boq_frame.to_dict(orient="records") if r.get("reference_unit_rate") and r.get("reference_price_verification_status") != "Terverifikasi Owner"),
             "items_to_inspect": [str(r.get("work_item")) for r in boq_rows if not r.get("unit_cost") or not r.get("quantity")],
             "source": "Unified Initial Analysis BoQ; satu sumber data untuk editor dan underwriting.",
             "overall_note": "Draft BoQ hasil ekstraksi laporan awal. Volume dan scope wajib ditinjau; bukan pengukuran kontraktor. Item tanpa label prioritas eksplisit diberi default Disarankan agar tidak hilang dari baseline biaya.",

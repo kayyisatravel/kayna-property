@@ -17,7 +17,7 @@ from core.project_alerts import assess_project_alerts
 from core.dashboard import build_dashboard_view
 from core.renovation_schedule import estimate_renovation_duration
 from core.project_progress import budget_payload, calculate_project_work_progress
-from core.auction_dates import apply_extracted_auction_dates, derive_payment_deadline
+from core.auction_dates import apply_extracted_auction_dates, derive_payment_deadline, partition_properties_by_auction_date, property_auction_date
 from core.decision_engine import bid_reference_status
 from core.location_intelligence import extract_owner_location_intelligence
 from core.auction_outcomes import OUTCOME_STATUSES, PRICE_TYPES, SOURCE_GRADES, build_auction_outcome_record, implied_discount_vs_limit
@@ -41,7 +41,8 @@ from core.calculator import calculate_project
 from core.feasibility import build_feasibility_scenarios
 from services.gemini_parser import extract_auction_document, parse_comparable_narrative, review_investment, review_portfolio, estimate_renovation_rab, assess_market_with_ai, build_ai_feasibility_brief, file_sha256
 from services.comparable_importer import parse_comparable_paste
-from services.initial_analysis_parser import parse_initial_analysis_report, PARSER_SCHEMA_VERSION, initial_analysis_cache_key
+from services.initial_analysis_parser import parse_initial_analysis_report, PARSER_SCHEMA_VERSION, initial_analysis_cache_key, has_chatgpt_structured_payload
+from core.renovation_reference_rates import apply_owner_verified_reference_rates
 from core.initial_analysis_mapping import build_initial_analysis_patch, apply_initial_analysis_patch
 from storage.gsheets_db import GoogleSheetsDB, SCHEMA
 from storage.drive_storage import upload_file_to_drive
@@ -929,13 +930,20 @@ elif page == "New Auction Analysis":
     st.markdown("**Alur analisis bertahap** · Selesaikan data wajib pada setiap langkah sebelum melanjutkan.")
     st.caption("Data tiap langkah dipertahankan sementara di sesi aplikasi saat Anda berpindah langkah. Penyimpanan permanen ke Google Sheets dilakukan setelah Anda menjalankan Analisa / Update Data di langkah terakhir.")
     existing_props = list_properties()
+    # Keep expired auction records out of the primary correction/re-analysis
+    # selector. They remain in Google Sheets and are accessible through the
+    # collapsed archive selector below; no property/history is deleted.
+    current_props, expired_props = partition_properties_by_auction_date(
+        [{**p, "payload": record_payload(p)} for p in existing_props], today=jakarta_today()
+    )
     load_options = {"Buat objek baru": ""}
-    for p in existing_props:
+    for p in current_props:
         pid_label = str(p.get("property_id") or "")
-        label = f"{p.get('lot_code') or pid_label} · {p.get('name','')} [{pid_label}] [{p.get('decision_status','')}]"
+        pid_date = p.get("auction_date") or "Tanggal belum ditetapkan"
+        label = f"{p.get('lot_code') or pid_label} · {p.get('name','')} [{pid_label}] [{p.get('decision_status','')}] · {fmt_date(pid_date) if pid_date != 'Tanggal belum ditetapkan' else pid_date}"
         load_options[label] = pid_label
-    chosen_load = st.selectbox("Muat objek tersimpan untuk koreksi / analisis ulang", list(load_options.keys()))
-    if st.button("Muat objek terpilih"):
+    chosen_load = st.selectbox("Muat objek tersimpan untuk koreksi / analisis ulang", list(load_options.keys()), key="na_load_current_property")
+    if st.button("Muat objek terpilih", key="na_load_current_property_button"):
         pid = load_options[chosen_load]
         if not pid:
             for state_key in list(st.session_state.keys()):
@@ -962,6 +970,25 @@ elif page == "New Auction Analysis":
             st.rerun()
         else:
             st.error("Objek tidak ditemukan di database. Muat ulang daftar properti dan coba lagi.")
+
+    with st.expander(f"Arsip objek dengan tanggal lelang yang sudah lewat ({len(expired_props)})", expanded=False):
+        st.caption("Objek kedaluwarsa tidak ditampilkan di daftar utama, tetapi histori tetap disimpan. Gunakan arsip ini hanya untuk melihat/memuat ulang riwayat lelang lama atau mencatat relisting sebagai event baru.")
+        if expired_props:
+            archive_options = {}
+            for p in expired_props:
+                pid_label = str(p.get("property_id") or "")
+                auction_date = p.get("auction_date") or property_auction_date(p).isoformat()
+                label = f"{p.get('lot_code') or pid_label} · {p.get('name','')} [{pid_label}] · Lewat {fmt_date(auction_date)}"
+                archive_options[label] = pid_label
+            chosen_archive = st.selectbox("Pilih objek arsip", list(archive_options.keys()), key="na_load_expired_property")
+            if st.button("Muat objek arsip", key="na_load_expired_property_button"):
+                if load_property_into_analysis_form(archive_options[chosen_archive]):
+                    st.success("Objek arsip dimuat. Histori lama tetap dipertahankan.")
+                    st.rerun()
+                else:
+                    st.error("Objek arsip tidak ditemukan. Muat ulang daftar properti.")
+        else:
+            st.caption("Belum ada properti dengan tanggal lelang yang sudah lewat.")
 
     _restore_analysis_form_state()
     if st.session_state.get("loaded_property_id"):
@@ -1009,8 +1036,8 @@ elif page == "New Auction Analysis":
     # Step 1-4 editors. This is a draft staging layer; Owner must review/apply it.
     with st.expander("⚡ Editor Analisa Awal Terpadu — isi Langkah 1–4 otomatis", expanded=bool(st.session_state.get("na_initial_analysis_parsed") or st.session_state.get("na_initial_analysis_raw"))):
         st.caption(
-            "Tempel satu laporan riset awal yang memuat identitas lelang, lokasi/fasilitas, pembanding, risiko, kondisi bangunan, dan BoQ. "
-            "Gemini mengekstrak sekali ke struktur Langkah 1–4; Python memvalidasi dan memasukkan harga satuan dari Pricebook bila tersedia. "
+            "Tempel laporan hasil analisis ChatGPT yang memuat identitas lelang, lokasi/fasilitas, pembanding, risiko, kondisi bangunan, dan BoQ. "
+            "Blok JSON canonical ChatGPT divalidasi langsung oleh Python ke struktur Langkah 1–4; Gemini hanya menjadi fallback untuk narasi lama tanpa blok JSON. "
             "Data tidak diterapkan otomatis sebelum Anda meninjau hasilnya. Setelah Analisa disimpan, sumber asli, ekstraksi penuh, preview, "
             "dan data hasil review Owner diarsipkan per Analysis ID."
         )
@@ -1074,19 +1101,22 @@ elif page == "New Auction Analysis":
             parse_initial_clicked = st.button(
                 "🧠 Parse laporan → Langkah 1–4",
                 type="primary",
-                disabled=not bool(GEMINI_KEY) or len(str(st.session_state.get("na_initial_analysis_raw") or "").strip()) < 150,
+                disabled=len(str(st.session_state.get("na_initial_analysis_raw") or "").strip()) < 150,
                 use_container_width=True,
                 key="na_parse_initial_analysis",
             )
         with intake_col2:
-            st.caption("Target: 1 permintaan Gemini untuk seluruh laporan. Input identik + model + versi schema menggunakan cache dan tidak diparse ulang.")
-        if not GEMINI_KEY:
-            st.info("GEMINI_API_KEY belum tersedia. Editor manual Langkah 1–4 tetap dapat digunakan.")
+            st.caption("Blok JSON ChatGPT V1.0.30.5 divalidasi langsung oleh Python tanpa panggilan Gemini. Narasi tanpa blok JSON masih memakai Gemini fallback; input identik disimpan dalam cache sesuai schema.")
+        report_text_preview = str(st.session_state.get("na_initial_analysis_raw") or "").strip()
+        direct_chatgpt_payload = has_chatgpt_structured_payload(report_text_preview)
+        if not GEMINI_KEY and not direct_chatgpt_payload:
+            st.info("GEMINI_API_KEY belum tersedia. Tempelkan output ChatGPT yang memuat blok data PFMS V1.0.30.5 agar dapat divalidasi langsung tanpa Gemini, atau gunakan editor manual.")
         if parse_initial_clicked:
             report_text = str(st.session_state.get("na_initial_analysis_raw") or "").strip()
             cache_key = initial_analysis_cache_key(report_text, GEMINI_MODEL)
             parse_cache = st.session_state.setdefault("na_initial_analysis_parse_cache", {})
-            expected_note = f"PFMS_INITIAL_ANALYSIS::{PARSER_SCHEMA_VERSION}::{GEMINI_MODEL}"
+            parser_label = "CHATGPT_STRUCTURED_V1.0.30.5" if has_chatgpt_structured_payload(report_text) else GEMINI_MODEL
+            expected_note = f"PFMS_INITIAL_ANALYSIS::{PARSER_SCHEMA_VERSION}::{parser_label}"
             parsed_result = parse_cache.get(cache_key)
             cache_hit_this_run = parsed_result is not None
             if parsed_result is None:
@@ -1107,7 +1137,12 @@ elif page == "New Auction Analysis":
                     parsed_result = None
             if parsed_result is None:
                 try:
-                    with st.spinner("Gemini mengekstrak identitas, lokasi, risiko, pembanding, dan BoQ dalam satu permintaan terstruktur..."):
+                    spinner_text = (
+                        "Python memvalidasi blok data ChatGPT dan memetakan field PFMS..."
+                        if has_chatgpt_structured_payload(report_text)
+                        else "Gemini fallback mengekstrak narasi ke schema PFMS..."
+                    )
+                    with st.spinner(spinner_text):
                         parsed_result = parse_initial_analysis_report(GEMINI_KEY, report_text, GEMINI_MODEL)
                     cache_hit_this_run = False
                     try:
@@ -1153,7 +1188,9 @@ elif page == "New Auction Analysis":
             metric_cols[2].metric("Fasilitas", int(counts.get("facilities") or 0))
             metric_cols[3].metric("Item BoQ", int(counts.get("boq_items") or 0))
             st.caption(f"Pembanding dikecualikan dari valuasi utama: {counts.get('comparables_excluded', 0)} · pembanding ditahan karena bukti harga belum cocok: {counts.get('comparables_unmapped', 0)}.")
-            if st.session_state.get("na_initial_analysis_cache_hit"):
+            if usage.get("mode") == "direct_json_validation":
+                st.success("Sumber ChatGPT berisi blok JSON canonical V1.0.30.5: data divalidasi langsung oleh Python; tidak ada ekstraksi Gemini kedua.")
+            elif st.session_state.get("na_initial_analysis_cache_hit"):
                 st.caption("Hasil ini dibaca dari cache; tidak ada permintaan Gemini baru untuk laporan ini.")
             elif usage.get("prompt_tokens") is not None or usage.get("output_tokens") is not None:
                 st.caption(f"Pemakaian pada parsing tersimpan: {usage.get('api_calls', 1)} percobaan API · input {usage.get('prompt_tokens') or '—'} token · output {usage.get('output_tokens') or '—'} token · model {parsed_intake.get('model') or GEMINI_MODEL}. Ini bukan sisa kuota project Google.")
@@ -1270,7 +1307,7 @@ elif page == "New Auction Analysis":
             if extracted is not None:
                 st.session_state.parse_info = extracted
                 field_map = {
-                    "lot_code":"na_lot_code", "name":"na_name", "auction_office":"na_office", "seller":"na_seller", "auction_type":"na_auction_type",
+                    "lot_code":"na_lot_code", "name":"na_name", "auction_office":"na_office", "seller":"na_seller", "auction_type":"na_auction_type", "bid_method":"na_bid_method",
                     "auction_time":"na_auction_time", "address":"na_address", "district":"na_district", "province":"na_province", "auction_limit":"na_limit",
                     "deposit_amount":"na_deposit", "bid_increment":"na_increment", "certificate_type":"na_certificate", "certificate_no":"na_certificate_no",
                     "land_area":"na_land", "building_area":"na_building", "njop":"na_njop", "auction_url":"na_auction_url", "property_type":"na_property_type", "bedrooms":"na_bedrooms", "bathrooms":"na_bathrooms", "rights_expiry":"na_rights_expiry",
@@ -1338,6 +1375,7 @@ elif page == "New Auction Analysis":
             set_default("na_office", ""); st.text_input("KPKNL", key="na_office")
             set_default("na_seller", ""); st.text_input("Penjual/kreditur", key="na_seller")
             set_default("na_auction_type", ""); st.selectbox("Jenis lelang", ["", "Eksekusi Hak Tanggungan", "Eksekusi Pengadilan", "AYDA", "Lelang sukarela", "Lainnya"], key="na_auction_type")
+            set_default("na_bid_method", ""); st.text_input("Cara penawaran (sesuai KPKNL)", key="na_bid_method", placeholder="Contoh: OPEN BIDDING")
             set_default("na_auction_url", ""); st.text_input("URL pengumuman lelang", key="na_auction_url")
             set_default("na_deposit_deadline", "")
             st.session_state.na_deposit_deadline = prefilled_editable_date_picker(
@@ -2050,10 +2088,10 @@ elif page == "New Auction Analysis":
                     st.warning(rab_estimate.get("pricing_basis_disclosure"))
                 st.caption(rab_estimate.get("estimation_basis", "Draft AI; wajib diverifikasi."))
         renovation_columns = RENOVATION_EDITOR_COLUMNS
-        if st.session_state.get("na_renovation_editor_schema_version") != 2:
-            for legacy_key in ("na_renovation_items_widget", "na_renovation_items_widget_v103", "na_renovation_items_widget_v104"):
+        if st.session_state.get("na_renovation_editor_schema_version") != 3:
+            for legacy_key in ("na_renovation_items_widget", "na_renovation_items_widget_v103", "na_renovation_items_widget_v104", "na_renovation_items_widget_v105"):
                 st.session_state.pop(legacy_key, None)
-            st.session_state.na_renovation_editor_schema_version = 2
+            st.session_state.na_renovation_editor_schema_version = 3
         if "na_renovation_items_editor" not in st.session_state:
             st.session_state.na_renovation_items_editor = pd.DataFrame([{c: None for c in renovation_columns} for _ in range(4)])
         renovation_frame = normalize_renovation_editor_frame(st.session_state.na_renovation_items_editor)
@@ -2061,12 +2099,16 @@ elif page == "New Auction Analysis":
         rate_source_rows = st.session_state.get("na_renovation_items_current") or st.session_state.na_renovation_items_editor.to_dict(orient="records")
         current_rab_rows = [r for r in rate_source_rows if str(r.get("work_item") or "").strip()]
         missing_user_rate_rows = [r for r in current_rab_rows if str(r.get("item_code") or "").startswith("USER_BOQ_") and (r.get("unit_cost") in (None, "") or to_float(r.get("unit_cost")) <= 0)]
+        pending_reference_rows = [r for r in current_rab_rows if to_float(r.get("reference_unit_rate")) > 0 and str(r.get("reference_price_verification_status") or "Belum diperiksa") != "Terverifikasi Owner"]
+        if pending_reference_rows:
+            st.info(f"{len(pending_reference_rows)} item memiliki harga referensi dari ChatGPT/dokumen, tetapi belum menjadi harga proyek. Buka sumbernya, pastikan spesifikasi dan cakupannya cocok, lalu pilih 'Terverifikasi Owner' pada baris terkait. Harga baru diterapkan setelah persetujuan Owner.")
         if missing_user_rate_rows:
             st.info(
                 f"{len(missing_user_rate_rows)} item belum tercakup pricebook PFMS versi {PRICE_CATALOG_VERSION}. "
-                "Harga kosong tidak diisi dengan tebakan Gemini agar hasil RAB tetap konsisten. Masukkan harga override dari minimal dua penawaran lokal atau lampirkan dasar harga yang dapat diperiksa."
+                "Harga kosong tidak diisi dengan tebakan AI agar hasil RAB tetap konsisten. Masukkan harga override dari minimal dua penawaran lokal atau lampirkan dasar harga yang dapat diperiksa."
             )
-        renovation_edited = st.data_editor(renovation_frame, num_rows="dynamic", use_container_width=True, key="na_renovation_items_widget_v105", column_config={
+        st.caption("Harga efektif (unit_cost) adalah angka yang dihitung ke RAB. Harga referensi dari ChatGPT/SSH/HSPK/AHSP/quotation hanya disimpan sebagai pembanding. Untuk menggunakannya, verifikasi dokumen, spesifikasi, satuan, cakupan dan tanggalnya, lalu pilih 'Terverifikasi Owner'.")
+        renovation_edited = st.data_editor(renovation_frame, num_rows="dynamic", use_container_width=True, key="na_renovation_items_widget_v106", column_config={
             "item_code": st.column_config.TextColumn("Kode scope", disabled=True),
             "subcategory": st.column_config.TextColumn("Kelompok pekerjaan", disabled=True),
             "work_item": st.column_config.TextColumn("Pekerjaan"),
@@ -2078,7 +2120,22 @@ elif page == "New Auction Analysis":
             "unit_cost_low": st.column_config.NumberColumn("Harga satuan rendah (Rp)", min_value=0, format="Rp %.0f"),
             "unit_cost": st.column_config.NumberColumn("Harga satuan konservatif (Rp)", min_value=0, format="Rp %.0f", help="Nilai inilah yang dipakai Python untuk menghitung RAB."),
             "unit_cost_high": st.column_config.NumberColumn("Batas atas (Rp)", min_value=0, format="Rp %.0f"),
-            "price_source": st.column_config.TextColumn("Sumber harga", disabled=True),
+            "price_source": st.column_config.TextColumn("Sumber harga efektif", disabled=True),
+            "reference_unit_rate_low": st.column_config.NumberColumn("Referensi harga rendah (Rp)", min_value=0, format="Rp %.0f"),
+            "reference_unit_rate": st.column_config.NumberColumn("Referensi harga dasar (Rp)", min_value=0, format="Rp %.0f"),
+            "reference_unit_rate_high": st.column_config.NumberColumn("Referensi harga atas (Rp)", min_value=0, format="Rp %.0f"),
+            "reference_price_source_type": st.column_config.SelectboxColumn("Jenis sumber harga referensi", options=["", "SSH resmi — material", "HSPK resmi — pekerjaan", "AHSP — analisis turunan", "Quotation kontraktor", "Survei toko/pasar lokal", "Pricebook PFMS", "Tidak tersedia"]),
+            "reference_price_unit": st.column_config.TextColumn("Satuan harga referensi"),
+            "reference_price_document": st.column_config.TextColumn("Dokumen/penyedia harga"),
+            "reference_price_year": st.column_config.TextColumn("Tahun/periode harga"),
+            "reference_price_url": st.column_config.TextColumn("URL sumber harga"),
+            "reference_price_page_or_code": st.column_config.TextColumn("Halaman/kode item"),
+            "reference_price_evidence": st.column_config.TextColumn("Kutipan bukti harga"),
+            "reference_price_scope": st.column_config.TextColumn("Cakupan harga"),
+            "reference_includes_material": st.column_config.TextColumn("Termasuk material?"),
+            "reference_includes_labor": st.column_config.TextColumn("Termasuk upah?"),
+            "reference_includes_equipment": st.column_config.TextColumn("Termasuk alat?"),
+            "reference_price_verification_status": st.column_config.SelectboxColumn("Verifikasi harga Owner", options=["Belum diperiksa", "Terverifikasi Owner"], help="Pilih Terverifikasi Owner hanya setelah membuka sumber, memeriksa tahun, spesifikasi, unit dan cakupan pekerjaan. Ini akan menerapkan harga dasar referensi ke unit_cost yang dipakai Python."),
             "priority": st.column_config.SelectboxColumn("Prioritas", options=["Wajib", "Disarankan", "Bersyarat", "Opsional", "Tidak diperlukan setelah ditinjau"]),
             "evidence_basis": st.column_config.SelectboxColumn("Dasar", options=["Fakta visual", "Deskripsi pengguna", "Asumsi kuantitas"]),
             "confidence": st.column_config.SelectboxColumn("Keyakinan", options=["Tinggi", "Sedang", "Rendah"]),
@@ -2099,6 +2156,9 @@ elif page == "New Auction Analysis":
                 note = str(edited_row.get("notes") or "")
                 if "Harga satuan diubah manual oleh pengguna" not in note:
                     edited_row["notes"] = (note + " | Harga satuan diubah manual oleh pengguna; dokumentasikan penawaran/rujukan harga.").strip(" |")
+        edited_rab_rows, reference_rate_warnings = apply_owner_verified_reference_rates(edited_rab_rows, rate_source_rows)
+        for warning in reference_rate_warnings:
+            st.warning(warning)
         st.session_state.na_renovation_items_current = edited_rab_rows
         st.session_state.na_renovation_items_editor = pd.DataFrame(edited_rab_rows, columns=renovation_columns)
         updated_estimate = dict(st.session_state.get("na_rab_estimate") or {})
@@ -2309,7 +2369,7 @@ elif page == "New Auction Analysis":
         property_data = {
             "lot_code": st.session_state.na_lot_code, "name": st.session_state.na_name, "complex_name": st.session_state.na_complex,
             "address": st.session_state.na_address, "district": st.session_state.na_district, "province": st.session_state.na_province,
-            "auction_office": st.session_state.na_office, "seller": st.session_state.na_seller, "auction_type": st.session_state.na_auction_type,
+            "auction_office": st.session_state.na_office, "seller": st.session_state.na_seller, "auction_type": st.session_state.na_auction_type, "bid_method": st.session_state.get("na_bid_method", ""),
             "auction_date": st.session_state.na_auction_date, "auction_time": st.session_state.get("na_auction_time", ""), "deposit_deadline": st.session_state.get("na_deposit_deadline", ""), "payment_deadline": st.session_state.get("na_payment_deadline", ""), "auction_url": st.session_state.get("na_auction_url", ""),
             "auction_date_evidence": st.session_state.get("na_auction_date_evidence", {}), "auction_date_document_hash": st.session_state.get("na_auction_date_document_hash", ""),
             "auction_date_source_file": st.session_state.get("na_auction_date_source_file", ""),

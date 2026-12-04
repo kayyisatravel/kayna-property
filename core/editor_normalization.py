@@ -32,7 +32,13 @@ COMPARABLE_EDITOR_COLUMNS = [
 RENOVATION_EDITOR_COLUMNS = [
     "item_code", "subcategory", "work_item", "quantity_low", "quantity",
     "quantity_high", "quantity_basis", "unit", "unit_cost_low", "unit_cost",
-    "unit_cost_high", "price_source", "priority", "evidence_basis", "confidence", "notes",
+    "unit_cost_high", "price_source",
+    "reference_unit_rate_low", "reference_unit_rate", "reference_unit_rate_high",
+    "reference_price_unit", "reference_price_source_type", "reference_price_document", "reference_price_year",
+    "reference_price_url", "reference_price_page_or_code", "reference_price_evidence",
+    "reference_price_scope", "reference_includes_material", "reference_includes_labor",
+    "reference_includes_equipment", "reference_price_verification_status",
+    "priority", "evidence_basis", "confidence", "notes",
 ]
 
 RISK_SELECT_OPTIONS = {"status": ["Open", "Mitigated", "Resolved"]}
@@ -54,6 +60,11 @@ RENOVATION_SELECT_OPTIONS = {
     "priority": ["Wajib", "Disarankan", "Bersyarat", "Opsional", "Tidak diperlukan setelah ditinjau"],
     "evidence_basis": ["Fakta visual", "Deskripsi pengguna", "Asumsi kuantitas"],
     "confidence": ["Tinggi", "Sedang", "Rendah"],
+    "reference_price_source_type": [
+        "", "SSH resmi — material", "HSPK resmi — pekerjaan", "AHSP — analisis turunan",
+        "Quotation kontraktor", "Survei toko/pasar lokal", "Pricebook PFMS", "Tidak tersedia",
+    ],
+    "reference_price_verification_status": ["Belum diperiksa", "Terverifikasi Owner"],
 }
 
 
@@ -187,11 +198,16 @@ def normalize_renovation_editor_frame(frame: Any) -> pd.DataFrame:
     result = _base_frame(frame, RENOVATION_EDITOR_COLUMNS)
     _normalize_number_columns(result, [
         "quantity_low", "quantity", "quantity_high", "unit_cost_low", "unit_cost", "unit_cost_high",
+        "reference_unit_rate_low", "reference_unit_rate", "reference_unit_rate_high",
     ])
     _normalize_text_columns(result, [
-        "item_code", "subcategory", "work_item", "quantity_basis", "unit", "price_source", "notes",
+        "item_code", "subcategory", "work_item", "quantity_basis", "unit", "price_source",
+        "reference_price_unit", "reference_price_document", "reference_price_year", "reference_price_url",
+        "reference_price_page_or_code", "reference_price_evidence", "reference_price_scope",
+        "reference_includes_material", "reference_includes_labor", "reference_includes_equipment", "notes",
     ])
     _normalize_select_columns(result, RENOVATION_SELECT_OPTIONS, {
         "priority": "Wajib", "evidence_basis": "Asumsi kuantitas", "confidence": "Rendah",
+        "reference_price_source_type": "", "reference_price_verification_status": "Belum diperiksa",
     })
     return result

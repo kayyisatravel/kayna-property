@@ -454,16 +454,22 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
     else:
         lines.append("Monte Carlo belum tersedia: " + str(mc_limit.get("reason") or probabilistic.get("reason") or "nilai exit belum tersedia."))
     lines += ["", "## 9. RAB Ringkas dan Durasi per Pekerjaan"]
-    lines += ["| Kelompok | Pekerjaan | Volume | Harga satuan | Subtotal dasar | Durasi C/D/K (hari kerja) |", "|---|---|---:|---:|---:|---:|"]
+    lines += ["| Kelompok | Pekerjaan | Volume | Harga efektif dipakai Python | Referensi harga / satuan sumber (belum tentu diterapkan) | Status verifikasi Owner | Subtotal dasar | Durasi C/D/K (hari kerja) |", "|---|---|---:|---:|---:|---|---:|---:|"]
     for row in rab_rows[:80]:
         sub = rab_row_subtotals(row); duration = estimate_item_duration(row)
-        lines.append(f"| {row.get('subcategory') or row.get('category') or '—'} | {row.get('work_item') or '—'} | {row.get('quantity') or '—'} {row.get('unit') or ''} | {idr(row.get('unit_cost')) if to_float(row.get('unit_cost')) > 0 else 'Belum tersedia'} | {idr(sub['subtotal_base']) if sub['subtotal_base'] is not None else 'Belum tersedia'} | {duration['fast']:.1f}/{duration['base']:.1f}/{duration['slow']:.1f} |")
+        effective_rate = idr(row.get('unit_cost')) if to_float(row.get('unit_cost')) > 0 else 'Belum tersedia'
+        ref_rate = idr(row.get('reference_unit_rate')) if to_float(row.get('reference_unit_rate')) > 0 else '—'
+        ref_status = row.get('reference_price_verification_status') or 'Belum diperiksa'
+        ref_type = row.get('reference_price_source_type') or '—'
+        lines.append(f"| {row.get('subcategory') or row.get('category') or '—'} | {row.get('work_item') or '—'} | {row.get('quantity') or '—'} {row.get('unit') or ''} | {effective_rate} | {ref_rate} · {ref_type} | {ref_status} | {idr(sub['subtotal_base']) if sub['subtotal_base'] is not None else 'Belum tersedia'} | {duration['fast']:.1f}/{duration['base']:.1f}/{duration['slow']:.1f} |")
     total = _sum_rab(rab_rows)
     base_total = idr(total['totals']['base']) if total['totals']['base'] is not None else "Belum tersedia"
     if not total["complete_base"]:
         base_total += f" (parsial {total['priced']['base']}/{total['count']} item)"
     lines.append(f"| **TOTAL RAB DASAR** |  |  |  | **{base_total}** | Durasi total dihitung terpisah (critical path) |")
     lines.append(f"Rentang RAB screening: rendah {idr(total['totals']['low']) if total['totals']['low'] is not None else '—'}; dasar {base_total}; atas {idr(total['totals']['high']) if total['totals']['high'] is not None else '—'}. Harga yang belum terisi tidak dianggap nol.")
+    if any(to_float(r.get("reference_unit_rate")) > 0 for r in rab_rows):
+        lines.append("Referensi harga dari ChatGPT/dokumen ditampilkan terpisah dari harga efektif. Hanya referensi yang telah diperiksa dan disetujui Owner yang dapat dipindahkan ke unit_cost dan dipakai dalam underwriting.")
     schedule = estimate_renovation_duration(rab_rows) if rab_rows else {"available": False}
     if schedule.get("available"):
         lines.append(f"Durasi total critical path: cepat {schedule['calendar_days']['fast']} hari kalender; dasar {schedule['calendar_days']['base']} hari; konservatif {schedule['calendar_days']['slow']} hari.")
@@ -943,6 +949,8 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
             str(row.get("subcategory") or row.get("category") or "—"), str(row.get("work_item") or "—"),
             f"{row.get('quantity') or '—'} {row.get('unit') or ''}".strip(),
             _idr_plain(row.get("unit_cost")) if to_float(row.get("unit_cost")) > 0 else "Belum ada harga",
+            (_idr_plain(row.get("reference_unit_rate")) + "/" + str(row.get("reference_price_unit") or row.get("unit") or "?")) if to_float(row.get("reference_unit_rate")) > 0 else "—",
+            str(row.get("reference_price_verification_status") or "Belum diperiksa"),
             _idr_plain(subtotal.get("subtotal_base")) if subtotal.get("subtotal_base") is not None else "Belum lengkap",
             time_label,
         ])
@@ -950,12 +958,14 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
     total_base = idr(total["totals"]["base"]) if total["totals"]["base"] is not None else "Belum tersedia"
     if not total["complete_base"]:
         total_base += f" (parsial {total['priced']['base']}/{total['count']} item)"
-    rab_table_rows.append(["TOTAL", "Total RAB dasar", "", "", _idr_plain(total["totals"]["base"]) if total["totals"]["base"] is not None else "Belum tersedia", "Critical path"] )
+    rab_table_rows.append(["TOTAL", "Total RAB dasar", "", "", "—", "—", _idr_plain(total["totals"]["base"]) if total["totals"]["base"] is not None else "Belum tersedia", "Critical path"] )
     if rab_table_rows:
-        add_table(["Kelompok", "Pekerjaan", "Vol.", "Harga satuan (Rp)", "Subtotal dasar (Rp)", "Durasi C/D/K*"], rab_table_rows, widths=[1.1, 1.75, .65, .95, 1.15, 1.05], total_last=True)
+        add_table(["Kelompok", "Pekerjaan", "Vol.", "Harga efektif (Rp)", "Ref. harga (Rp)", "Status Owner", "Subtotal (Rp)", "Durasi C/D/K*"], rab_table_rows, widths=[.9, 1.45, .55, .85, .75, .8, .9, .9], total_last=True)
         low = idr(total["totals"]["low"]) if total["totals"]["low"] is not None else "Belum tersedia"
         high = idr(total["totals"]["high"]) if total["totals"]["high"] is not None else "Belum tersedia"
         doc.add_paragraph(f"Harga satuan dan subtotal ditampilkan dalam Rupiah penuh. Rentang total RAB screening: rendah {low}; dasar {total_base}; atas {high}. Item tanpa harga tetap terlihat dan tidak dianggap Rp0.")
+        if any(to_float(r.get("reference_unit_rate")) > 0 for r in rab_rows):
+            doc.add_paragraph("Referensi harga dari ChatGPT/dokumen ditampilkan terpisah. Hanya referensi yang telah diperiksa dan disetujui Owner yang dapat diterapkan sebagai harga efektif RAB.")
     else:
         doc.add_paragraph("Rincian item RAB tidak tersedia pada snapshot memo ini.")
 
