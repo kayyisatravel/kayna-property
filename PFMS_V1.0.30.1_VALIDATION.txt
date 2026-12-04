@@ -1,0 +1,25 @@
+PFMS V1.0.30.1 BUILD VALIDATION
+
+Base release: V1.0.30
+Target release: V1.0.30.1
+Purpose: Gemini response-schema compatibility hotfix
+
+Automated checks:
+- Full regression test suite: 352 passed.
+- New schema regression: generated InitialAnalysisExtraction schema contains no `exclusiveMinimum`; SDK-compatible `minimum` remains.
+- New domain-validation regression: zero land area, zero comparable price and zero comparable building area are rejected by Pydantic validators.
+- Python compileall: passed.
+- Parser schema version incremented to invalidate previous schema cache entries.
+
+Package checks:
+- Patch archive ZIP integrity: verified.
+- Full source archive ZIP integrity: verified.
+- Secret/cache exclusion: no `.streamlit/secrets.toml`, `.env`, `__pycache__`, `.pyc`, or `.pytest_cache` in release archives.
+- Patch manifest SHA-256 entries verified against packaged files.
+
+Not tested in this local runtime:
+- Live Gemini API request / provider-side response_schema parsing (google-genai package and deployment credentials are unavailable here).
+- Live Streamlit rendering and Google Sheets read/write in deployment.
+
+Deployment requirement:
+Run the supplied Jade Sudimoro H1-35 report through the unified intake in staging. Confirm no `exclusiveMinimum` validation error, review field mapping and verify draft-only behavior before production bidding use.

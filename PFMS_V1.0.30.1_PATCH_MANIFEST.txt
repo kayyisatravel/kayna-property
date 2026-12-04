@@ -1,0 +1,13 @@
+PFMS V1.0.30.1 PATCH MANIFEST
+Upgrade path: V1.0.30 -> V1.0.30.1
+Files below are modified/new in this hotfix patch. SHA-256 values are for exact packaged file contents.
+
+CHANGELOG.md  SHA256=9cd8d98b5378eaceab51d36258b3e440b7ce6f1fb1983eb6c3c90e3a3e31c9d9
+README.md  SHA256=ff1c84cb33c0a83fc2849ba16799fb0601a5e9306957cbb352b35a7424437d62
+config.py  SHA256=d10c0b0a06d0e15b9500db98a0620ccd53cab19d082b26fca93f277c59887b4e
+services/initial_analysis_parser.py  SHA256=a7dea505ab66124e7ba6708fdd30b14013600a9230f95abc31d3799a39b94ed8
+tests/test_v130_unified_initial_analysis.py  SHA256=778005f2e891e49ff5902daec854da2f08e094d11a3999fa1e41d40c17ceaed5
+tests/test_v124_static_app_safety.py  SHA256=e92f2172bf7b0331865a3c39df5d96d0191bb5c6908594c2f3b895ad7dc87f84
+PFMS_V1.0.30.1_PATCH_NOTES.md  SHA256=94a5aec54aafa9168934a8291adcb1cdd76e8ce9055c9be2bc6b27081c3f05ad
+PFMS_V1.0.30.1_RELEASE_GUIDE.md  SHA256=d3075b6535427932c4352f337cdb8df040ddf6ad3a9af1e083927e721e9435af
+PFMS_V1.0.30.1_VALIDATION.txt  SHA256=5afd06330b7228c669ed924fb70397f14b832e21dfd4c54fb907e5502ccf8bd3

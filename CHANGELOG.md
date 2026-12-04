@@ -1,3 +1,14 @@
+## [1.0.30.1] - 2026-12-04
+
+### Fixed
+- Fixed Gemini structured-output schema compatibility for the Unified Initial Analysis parser. Strictly-positive fields now emit SDK-compatible `minimum: 0` constraints instead of unsupported `exclusiveMinimum`; local Pydantic validators still reject zero or negative areas/prices.
+- Incremented the parser schema version so prior cached drafts are not reused under the corrected response schema.
+
+### Verification
+- Added regression tests confirming no `exclusiveMinimum` remains in the unified parser schema and that zero values remain invalid locally.
+- Full regression and Python compilation results are recorded in `PFMS_V1.0.30.1_VALIDATION.txt`.
+- Live Gemini API and Streamlit staging smoke tests remain deployment checks.
+
 ## [1.0.30] - 2026-12-04
 
 ### Added

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 import services.initial_analysis_parser as parser
 from services.initial_analysis_parser import InitialAnalysisExtraction, PARSER_SCHEMA_VERSION
@@ -386,3 +387,39 @@ def test_comparable_without_price_quote_is_held_for_manual_review():
     assert result["comparables"] == []
     assert result["counts"]["comparables_unmapped"] == 1
     assert result["unmapped_comparables"][0]["price_candidate"] == 300000000
+
+
+def _walk_schema(node):
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _walk_schema(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _walk_schema(value)
+
+
+def test_unified_parser_schema_avoids_gemini_unsupported_exclusive_minimum():
+    schema = InitialAnalysisExtraction.model_json_schema()
+    keys = {key for node in _walk_schema(schema) for key in node.keys()}
+    assert "exclusiveMinimum" not in keys
+    # Gemini accepts the non-exclusive lower-bound schema keyword already used
+    # by other fields in the application. Strict positivity is enforced locally.
+    assert "minimum" in keys
+
+
+def test_unified_parser_still_rejects_zero_for_strictly_positive_fields():
+    payload = _payload()
+    payload["property"]["land_area"] = 0
+    with pytest.raises(Exception, match="lebih besar dari nol"):
+        InitialAnalysisExtraction.model_validate(payload)
+
+    payload = _payload()
+    payload["comparables"][0]["price"] = 0
+    with pytest.raises(Exception, match="lebih besar dari nol"):
+        InitialAnalysisExtraction.model_validate(payload)
+
+    payload = _payload()
+    payload["comparables"][0]["building_area"] = 0
+    with pytest.raises(Exception, match="lebih besar dari nol"):
+        InitialAnalysisExtraction.model_validate(payload)

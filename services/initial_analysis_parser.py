@@ -12,12 +12,12 @@ from datetime import date
 from typing import Any, Optional
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from services.gemini_parser import _client_call, _classify_source_url_scope, _standard_optional_date
 from core.renovation_pricing import apply_regional_screening_rates
 
-PARSER_SCHEMA_VERSION = "INITIAL_ANALYSIS_V1.0.30"
+PARSER_SCHEMA_VERSION = "INITIAL_ANALYSIS_V1.0.30.1"
 
 
 def initial_analysis_cache_key(report_text: str, model: str) -> str:
@@ -52,12 +52,12 @@ class InitialProperty(_Schema):
     certificate_type: Optional[str] = None
     certificate_no: Optional[str] = None
     rights_expiry: Optional[str] = None
-    land_area: Optional[float] = Field(default=None, gt=0)
-    land_area_low: Optional[float] = Field(default=None, gt=0)
-    land_area_high: Optional[float] = Field(default=None, gt=0)
-    building_area: Optional[float] = Field(default=None, gt=0)
-    building_area_low: Optional[float] = Field(default=None, gt=0)
-    building_area_high: Optional[float] = Field(default=None, gt=0)
+    land_area: Optional[float] = Field(default=None, ge=0)
+    land_area_low: Optional[float] = Field(default=None, ge=0)
+    land_area_high: Optional[float] = Field(default=None, ge=0)
+    building_area: Optional[float] = Field(default=None, ge=0)
+    building_area_low: Optional[float] = Field(default=None, ge=0)
+    building_area_high: Optional[float] = Field(default=None, ge=0)
     njop: Optional[int] = Field(default=None, ge=0)
     bedrooms: Optional[int] = None
     bathrooms: Optional[int] = None
@@ -66,6 +66,19 @@ class InitialProperty(_Schema):
     latitude: Optional[float] = Field(default=None, ge=-90, le=90)
     longitude: Optional[float] = Field(default=None, ge=-180, le=180)
     notes: Optional[str] = None
+
+    @field_validator(
+        "land_area", "land_area_low", "land_area_high",
+        "building_area", "building_area_low", "building_area_high",
+    )
+    @classmethod
+    def _areas_must_be_positive_when_present(cls, value: Optional[float]) -> Optional[float]:
+        # Gemini's response-schema adapter accepts JSON Schema `minimum`, but
+        # rejects `exclusiveMinimum`. Keep SDK-compatible ge=0 in the schema,
+        # and enforce the true domain rule here during local Pydantic validation.
+        if value is not None and value <= 0:
+            raise ValueError("Luas harus lebih besar dari nol bila diisi.")
+        return value
 
 
 class InitialFacility(_Schema):
@@ -126,13 +139,13 @@ class InitialComparable(_Schema):
     name: str
     address: Optional[str] = None
     complex_name: Optional[str] = None
-    price: Optional[int] = Field(default=None, gt=0)
-    land_area: Optional[float] = Field(default=None, gt=0)
-    land_area_low: Optional[float] = Field(default=None, gt=0)
-    land_area_high: Optional[float] = Field(default=None, gt=0)
-    building_area: Optional[float] = Field(default=None, gt=0)
-    building_area_low: Optional[float] = Field(default=None, gt=0)
-    building_area_high: Optional[float] = Field(default=None, gt=0)
+    price: Optional[int] = Field(default=None, ge=0)
+    land_area: Optional[float] = Field(default=None, ge=0)
+    land_area_low: Optional[float] = Field(default=None, ge=0)
+    land_area_high: Optional[float] = Field(default=None, ge=0)
+    building_area: Optional[float] = Field(default=None, ge=0)
+    building_area_low: Optional[float] = Field(default=None, ge=0)
+    building_area_high: Optional[float] = Field(default=None, ge=0)
     bedrooms: Optional[int] = None
     bathrooms: Optional[int] = None
     condition: Optional[str] = None
@@ -152,6 +165,23 @@ class InitialComparable(_Schema):
     source_evidence: Optional[str] = None
     notes: Optional[str] = None
     explicitly_excluded: bool = False
+
+    @field_validator("price")
+    @classmethod
+    def _price_must_be_positive_when_present(cls, value: Optional[int]) -> Optional[int]:
+        if value is not None and value <= 0:
+            raise ValueError("Harga pembanding harus lebih besar dari nol bila diisi.")
+        return value
+
+    @field_validator(
+        "land_area", "land_area_low", "land_area_high",
+        "building_area", "building_area_low", "building_area_high",
+    )
+    @classmethod
+    def _areas_must_be_positive_when_present(cls, value: Optional[float]) -> Optional[float]:
+        if value is not None and value <= 0:
+            raise ValueError("Luas pembanding harus lebih besar dari nol bila diisi.")
+        return value
 
 
 class InitialBoqItem(_Schema):

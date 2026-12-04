@@ -1,10 +1,13 @@
 # KAYNA PROPERTY MANAGEMENT SYSTEM
 
-**Current release: V1.0.30**
+**Current release: V1.0.30.1**
 
 V1.0.30 adds a unified initial-analysis intake: Owner pastes one complete research/underwriting narrative, Gemini extracts structured data for existing Steps 1–4 in one logical request, and Python validates evidence, normalizes units, protects unverified claims, applies deterministic Pricebook rates, and prepares a reviewable draft. Cache keys include the parser schema and model; recent session results and the existing DOCUMENTS extraction store prevent redundant calls. Owner approval remains required before applying parsed data.
 
-# PFMS V1.0.30 — Unified Initial Analysis Intake & Intelligent Field Mapping
+# PFMS V1.0.30.1 — Unified Initial Analysis Intake Schema Compatibility Fix
+
+V1.0.30.1 is a compatibility patch for V1.0.30. It fixes Gemini response-schema validation for the unified initial-analysis parser while preserving strict local validation that property/comparable areas and comparable prices must be positive. Existing input workflow, field mapping, cache design and Google Sheets schema are unchanged.
+
 
 V1.0.30 builds on V1.0.29 Location Intelligence & Risk-Adjusted Underwriting. It adds one narrative editor that maps auction/property identity, survey/location/risk, market comparables, Buyer Demand and BoQ into the existing four-step workflow. Existing editors remain available for review and correction. The parser does not confirm legal status, occupancy, structure safety, route distances, verified transactions or financial risk adjustments without matching source evidence. It does not migrate Google Sheets headers or overwrite `.streamlit/secrets.toml`.
 
@@ -381,6 +384,10 @@ V1.0.25.2.1 memperbaiki kompatibilitas tipe data seluruh editor Risiko, Pembandi
 - Add potential duplicate comparable detection that flags for Owner review without auto-deleting listings.
 - Defer Bayesian posterior, Kalman trend, conformal prediction and survival analysis until Kayna has structured local outcome/time-series data. See `docs/PROBABILISTIC_UNDERWRITING_AND_MODEL_GOVERNANCE_V1.0.27.md`.
 
+
+## V1.0.30.1 — Unified Intake Gemini Schema Compatibility Fix
+
+This patch removes unsupported JSON Schema `exclusiveMinimum` keywords from the unified initial-analysis Gemini response schema. Pydantic continues to enforce strictly positive land/building areas and comparable prices locally, so the schema compatibility fix does not permit zero or negative values into a validated extraction. The parser schema version is incremented to invalidate drafts cached under the previous schema. No Google Sheets migration or additional API call is introduced.
 
 ## V1.0.30 — Unified Initial Analysis Intake & Intelligent Field Mapping
 
