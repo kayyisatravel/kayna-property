@@ -1,0 +1,23 @@
+PFMS V1.0.30.3 — PATCH MANIFEST
+Base: V1.0.30.2
+Patch method: copy these files to the repository root, preserving relative paths.
+No deletions are required. Existing data sheets and credentials are not included.
+Patch file count (including manifest): 15
+
+SHA-256  PATH
+0759c6aee83039032f320ed01c8b1e933fecbc2cffc59512bf0ce0acde2cb027  CHANGELOG.md
+684e159c3aba31e9a6472b2b60da1f3076d156d1f2651f2626a167fa0d7acef1  PFMS_V1.0.30.3_PATCH_NOTES.md
+b89da1bd62f2e9d6248d89949b03a4025e6d23e8f7ec79009cc34fc18d0efa63  PFMS_V1.0.30.3_RELEASE_GUIDE.md
+3706a246345311d9dfcaf9c6eaf913d082ad39ce478395aa7ac9ebfa9859466c  PFMS_V1.0.30.3_VALIDATION.txt
+a45b38d6a3b0cfbc2e1a3acfa613dce0ab033ee03d437317ec21f1284a9aa89d  README.md
+735a53d41573abc5449349546303ce35441b865a6d37fb0667ff60373e0f0cde  app.py
+36849cb40bd73348a24d5809cd7595f6389ff349c9364b68f06e60b20a6a26b5  config.py
+63f3224d2a521fe3422ee7d4c5985a5f5085c7690798ad235fb8ec89ad790076  core/form_state.py
+56b72ae5356cc0cb4211fa833aaa64606c1009767b4c89b85d3d57e860b6dc78  core/intake_archive.py
+12ae4961b0b858951d18ba3ab0a2a2619660c92b2e56357be2ac56578717d575  core/property_identity.py
+9a247021bcf73d863a42ae54236128dc2d7b6807c011856f68ac274fb25cd243  reports/report_builder.py
+739ca0ba84694cb69071ab243a27e55386fb2a7af9714623fbdb0c51e8dc554b  storage/gsheets_db.py
+775368abdda0c40ca4e33adc1cf8b852a64373a216e3621eaa3c31e6859a10b5  tests/test_v124_static_app_safety.py
+a6d84821885631c4706fba15f0d5260dded1e4e9a9d0958f3469417e8d023b44  tests/test_v1303_persistence_governance.py
+
+Manifest itself is excluded from the hash list to avoid recursive hashing.

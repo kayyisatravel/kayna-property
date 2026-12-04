@@ -1,3 +1,28 @@
+## [1.0.30.3] - 2026-12-04
+
+### Added
+- Added property identity duplicate checks before creating a new auction analysis. Matching uses strong identity signals (certificate number, exact auction URL, lot + full address, or exact unit name + unit-specific address); name alone is not sufficient.
+- Added immutable `INITIAL_ANALYSIS_INTAKES` records linking the exact pasted Owner source, full AI extraction, structured Step 1–4 Preview, evidence/conflicts/warnings, application metadata, and Owner-reviewed Python input snapshot to each `property_id`, `auction_event_id`, and `analysis_id`. Content-addressed intake IDs preserve changed versions without overwriting prior archive records.
+- Added stable `auction_event_id` values and an `AUCTION_EVENTS` worksheet to distinguish a physical asset from its separate auction/relisting events. Re-analysing the same event date/time retains the event ID; a later auction date creates a new event while keeping the same Property ID. Memoranda now print all three identity keys.
+- Added intake-version browsing when a property is loaded. Selecting an archived version restores its raw source and Preview for review; operational Step 1–4 data is not overwritten until the Owner explicitly applies it.
+- Added forward-compatible editable form snapshots so newly introduced `na_*` fields can be restored without hand-maintaining a mapping for every future field.
+- Expanded dedicated Risk Register columns to preserve exit-price discount, holding delay, impact basis, hard-stop confirmation, and the full row payload.
+
+### Fixed
+- Restored three previously omitted survey/structure fields: Owner visual structure assessment, building age, and structure assessment notes.
+- Preserved AI facade description separately from Owner-edited facade description.
+- Corrected decimal restoration for legacy property records without form snapshots.
+- Excluded transient Streamlit action-button values and upload widgets from persisted form state.
+- Marked Unified Initial Analysis as applied only after the Owner explicitly clicks the Apply action.
+
+### Compatibility
+- Google Sheets migration is additive: create `INITIAL_ANALYSIS_INTAKES` and `AUCTION_EVENTS`, and append trailing Risk Register columns; existing rows and other tab headers remain intact.
+- Original raw narrative and full Preview are available for analyses saved after this version. Older records that never persisted the source text cannot have that exact source reconstructed retroactively.
+- Underwriting continues to use the Owner-reviewed Python input snapshot; Gemini extraction does not calculate financial outputs.
+
+### Verification
+- See `PFMS_V1.0.30.3_VALIDATION.txt` and patch manifest for exact test/package results.
+
 ## [1.0.30.2] - 2026-12-04
 
 ### Fixed

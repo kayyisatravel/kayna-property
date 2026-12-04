@@ -1,8 +1,24 @@
+# PFMS V1.0.30.3 — Property Identity, Immutable Intake Archive & Form Restore
+
+V1.0.30.3 strengthens data lineage and reload integrity. Every physical asset keeps its `property_id`; each auction/relisting event receives a stable `auction_event_id`; each underwriting run retains a separate `analysis_id`; and each Unified Initial Analysis archive receives an immutable content-addressed `intake_id`. The archive links the exact pasted source, complete AI extraction/Preview for Steps 1–4, Owner apply status/mode/warnings, and the reviewed operational inputs used by Python. When a property is loaded, the latest linked archive is restored and prior saved intake versions can be selected for preview without overwriting operational Step 1–4 data unless the Owner explicitly applies them. Form restoration now captures editable `na_*` fields, restores survey/structure details and Risk Register data, and excludes transient Streamlit buttons/uploads. A conservative duplicate-identity gate blocks a new analysis when certificate number, auction URL, matching lot+address, or exact unit name+unit-specific address identifies an existing physical property. Google Sheets receives additive `INITIAL_ANALYSIS_INTAKES` and `AUCTION_EVENTS` tabs plus trailing Risk Register columns; existing data tabs and rows are not replaced. Python remains the underwriting source of truth; Gemini only extracts and interprets source information.
+
 # KAYNA PROPERTY MANAGEMENT SYSTEM
 
-**Current release: V1.0.30.2**
+**Current release: V1.0.30.3**
 
 V1.0.30 adds a unified initial-analysis intake: Owner pastes one complete research/underwriting narrative, Gemini extracts structured data for existing Steps 1–4 in one logical request, and Python validates evidence, normalizes units, protects unverified claims, applies deterministic Pricebook rates, and prepares a reviewable draft. Cache keys include the parser schema and model; recent session results and the existing DOCUMENTS extraction store prevent redundant calls. Owner approval remains required before applying parsed data.
+
+# PFMS V1.0.30.3 — Persistence Governance & Property Identity
+
+- One physical property retains one `property_id`; each underwriting refresh receives a new `analysis_id`.
+- Added conservative duplicate checking before creating a new property, including exact unit-specific address + exact name when certificate/URL/lot code is unavailable. Name alone never triggers a match.
+- Added `INITIAL_ANALYSIS_INTAKES` immutable archive: exact pasted source, source hash, full AI extraction, Preview for Steps 1–4, evidence/conflicts/warnings, apply status/mode, and Owner-reviewed Python inputs are linked by `property_id` + `auction_event_id` + `analysis_id`. Intake IDs are content-addressed, so changed source/reviewed inputs create a new archive version rather than overwriting the previous one.
+- Loading a saved property restores the latest linked preview and allows browsing earlier intake versions; switching archived preview does not alter operational Step 1–4 fields until Owner explicitly applies it.
+- Editable form-state snapshot restores fields added in newer versions, including facade AI/manual text, survey notes, building age, Owner visual structure assessment, structure assessment notes, Risk Register fields and location intelligence snapshot.
+- Expanded Risk Register persistence to retain exit discount, holding delay, impact basis and hard-stop confirmation in dedicated columns and the complete payload.
+- Corrected decimal restoration helper and excluded transient action-button state from persisted form snapshots.
+- Existing records without an intake archive cannot recover the exact original pasted narrative retroactively; they continue to load their saved structured inputs.
+- Additive Google Sheets migration only: create `INITIAL_ANALYSIS_INTAKES` and append new Risk Register columns. No credentials or `.streamlit/secrets.toml` are modified.
 
 # PFMS V1.0.30.2 — Comparable Review, Unified BoQ & Underwriting Cost Gate
 

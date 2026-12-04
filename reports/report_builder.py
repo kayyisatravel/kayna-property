@@ -287,6 +287,8 @@ def build_analysis_markdown(snapshot: dict[str, Any]) -> str:
         f"## {p.get('name') or p.get('lot_code') or 'Properti Lelang'}", "",
         f"Tanggal analisis: {_fmt_wib(snapshot.get('analyzed_at'))}",
         f"Property ID: {snapshot.get('property_id', '—')}",
+        f"Auction Event ID: {snapshot.get('auction_event_id', '—')}",
+        f"Analysis ID: {snapshot.get('analysis_id', '—')}",
         f"Keputusan underwriting: **{decision.get('status', 'HOLD')}**", "",
         "## 1. Ringkasan Eksekutif", str(decision.get("summary") or "Analisis investasi berdasarkan data dan asumsi yang tersedia."), "",
         f"- Status referensi model: **{decision.get('investment_status', decision.get('status', 'HOLD'))}**",
@@ -706,7 +708,12 @@ def build_analysis_docx(snapshot: dict[str, Any]) -> bytes:
     subtitle = doc.add_paragraph()
     subtitle.paragraph_format.space_after = Pt(6)
     sr = subtitle.add_run(str(p.get("name") or p.get("lot_code") or "Properti Lelang")); sr.bold = True; sr.font.size = Pt(15); sr.font.color.rgb = RGBColor.from_string(TEAL)
-    meta = doc.add_paragraph(f"Tanggal analisis: {_fmt_wib(snapshot.get('analyzed_at'))}  |  Property ID: {snapshot.get('property_id', '—')}")
+    meta = doc.add_paragraph(
+        f"Tanggal analisis: {_fmt_wib(snapshot.get('analyzed_at'))}  |  "
+        f"Property ID: {snapshot.get('property_id', '—')}  |  "
+        f"Auction Event ID: {snapshot.get('auction_event_id', '—')}  |  "
+        f"Analysis ID: {snapshot.get('analysis_id', '—')}"
+    )
     meta.paragraph_format.space_after = Pt(6)
 
     doc.add_heading("Ringkasan Eksekutif", level=1)

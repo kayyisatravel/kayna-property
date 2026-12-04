@@ -8,6 +8,8 @@ from __future__ import annotations
 from typing import Any
 import json
 
+from core.utils import json_safe_value
+
 
 def _as_dict(value: Any) -> dict[str, Any]:
     if isinstance(value, dict):
@@ -49,6 +51,69 @@ def _float_or_none(value: Any) -> float | None:
         return None
 
 
+# Streamlit buttons are command controls, not persisted business data. Never
+# restore them into widget state (Streamlit may reject assignment to button keys).
+_FORM_ACTION_WIDGET_KEYS = {
+    "na_parse_initial_analysis", "na_apply_initial_analysis", "na_clear_initial_preview",
+    "na_run_underwriting", "na_market_ai_review", "na_apply_market_ai",
+    "na_fill_capture_dates", "na_confirm_url_scope", "na_generate_rab",
+    "na_add_risk_preset", "na_go_step_2", "na_back_step_1", "na_go_step_3",
+    "na_back_step_2", "na_go_step_4", "na_back_step_3",
+}
+
+_FORM_SNAPSHOT_EXCLUDED = {
+    "na_document",
+    "na_survey_photos",
+    "na_survey_photo_payloads",
+    "na_initial_analysis_raw",
+    "na_initial_analysis_parsed",
+    "na_initial_analysis_parse_cache",
+    "na_initial_analysis_intake_version",
+    "na_rab_cache",
+}
+
+
+def _snapshot_value(value: Any) -> Any:
+    """Convert form values (including pandas editors) into JSON-safe values."""
+    if hasattr(value, "to_dict") and callable(value.to_dict) and not isinstance(value, dict):
+        try:
+            return [_snapshot_value(row) for row in value.to_dict(orient="records")]
+        except (TypeError, ValueError):
+            pass
+    if isinstance(value, dict):
+        return {str(key): _snapshot_value(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_snapshot_value(item) for item in value]
+    if isinstance(value, (bytes, bytearray)) or hasattr(value, "getvalue"):
+        return None
+    return json_safe_value(value)
+
+
+def build_form_state_snapshot(state: Any) -> dict[str, Any]:
+    """Capture editable ``na_*`` values so new form fields are not silently lost.
+
+    Widget internals and binary uploads are deliberately excluded. Source intake
+    text/extraction is archived separately in INITIAL_ANALYSIS_INTAKES.
+    """
+    if not hasattr(state, "items"):
+        raise TypeError("state must be a mapping-like session state")
+    result: dict[str, Any] = {}
+    for key, value in list(state.items()):
+        key_text = str(key)
+        if (
+            not key_text.startswith("na_")
+            or key_text in _FORM_SNAPSHOT_EXCLUDED
+            or key_text in _FORM_ACTION_WIDGET_KEYS
+        ):
+            continue
+        if "_widget" in key_text or "_picker" in key_text or key_text.endswith("_parse_cache"):
+            continue
+        sanitized = _snapshot_value(value)
+        if sanitized is not None:
+            result[key_text] = sanitized
+    return result
+
+
 def form_state_from_input_data(data: dict[str, Any] | None, latest_analysis: dict[str, Any] | None = None) -> dict[str, Any]:
     data = _as_dict(data)
     latest = _as_dict(latest_analysis)
@@ -82,7 +147,7 @@ def form_state_from_input_data(data: dict[str, Any] | None, latest_analysis: dic
     if floor_count is None:
         floor_count = 2 if "2 lantai" in str(property_type).lower() else 1
 
-    return {
+    restored = {
         # Auction / KPKNL
         "na_lot_code": _pick(prop, keys=("lot_code", "kode_lot"), default=""),
         "na_name": _pick(prop, keys=("name", "nama_objek"), default=""),
@@ -143,12 +208,17 @@ def form_state_from_input_data(data: dict[str, Any] | None, latest_analysis: dic
         "na_access": str(access or ""),
         "na_physical_condition": str(physical_condition or "Belum diketahui"),
         "na_structure_verified_safe": bool(_pick(survey, keys=("structure_verified_safe",), default=False)),
+        "na_owner_assessed_structure_safe": bool(_pick(survey, keys=("owner_assessed_structure_safe",), default=False)),
+        "na_building_age_years": _pick(survey, keys=("building_age_years",), default=0.0),
+        "na_structure_assessment_notes": _pick(survey, keys=("structure_assessment_notes",), default=""),
         "na_interior_inspected": bool(_pick(survey, keys=("interior_inspected", "interior_checked"), default=False)),
-        "na_facade_ai": _pick(survey, keys=("facade_ai_description", "facade_ai", "facade_description"), default=""),
+        "na_facade_ai": _pick(survey, keys=("facade_ai_description", "facade_ai"), default=""),
         "na_facade_manual": _pick(survey, keys=("facade_description", "facade_manual", "facade_ai_description"), default=""),
         "na_survey_notes": _pick(survey, keys=("survey_notes", "catatan_survei"), default=""),
         "na_location_context": _pick(survey, keys=("location_context", "facilities_environment_notes", "catatan_lokasi_fasilitas"), default=""),
         "na_initial_analysis_meta": _pick(survey, keys=("initial_analysis_intake",), default={}),
+        "na_skpt_verified": bool(_pick(legal, keys=("skpt_verified",), default=False)),
+        "na_skpt_notes": _pick(legal, keys=("skpt_notes",), default=""),
         "na_fatal_security_threat": bool(_pick(survey, keys=("fatal_security_threat_confirmed",), default=False)),
         "na_possession_plan_confirmed": bool(_pick(survey, keys=("possession_plan_confirmed",), default=False)),
         # Renovation / time / holding
@@ -165,6 +235,21 @@ def form_state_from_input_data(data: dict[str, Any] | None, latest_analysis: dic
         "na_quick_sale_discount": _pick(rules, keys=("quick_sale_discount_pct",), default=5),
         "na_costs_reviewed": bool(_pick(costs, keys=("cost_estimates_reviewed",), default=False)),
     }
+
+    # Exact form snapshot wins over section-derived fallback values. This makes
+    # restoration forward-compatible when new editable fields are introduced.
+    form_snapshot = _as_dict(data.get("form_state_snapshot"))
+    for key, value in form_snapshot.items():
+        key_text = str(key)
+        if (
+            key_text.startswith("na_")
+            and "_widget" not in key_text
+            and "_picker" not in key_text
+            and key_text not in _FORM_ACTION_WIDGET_KEYS
+            and key_text not in _FORM_SNAPSHOT_EXCLUDED
+        ):
+            restored[key_text] = value
+    return restored
 
 
 def _category_from_condition(value: Any) -> str:

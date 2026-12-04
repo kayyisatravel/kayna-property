@@ -26,7 +26,9 @@ from core.ledger_transactions import reconcile_budget_payment_change
 from core.project_form_options import ACTUAL_CATEGORIES, BUDGET_CATEGORIES, subcategory_options, scope_options
 from core.onboarding import build_project_onboarding_records
 from core.market_engine import assess_comparables
-from core.form_state import form_state_from_input_data
+from core.form_state import form_state_from_input_data, build_form_state_snapshot
+from core.intake_archive import build_initial_analysis_intake_record
+from core.property_identity import build_auction_event_id, find_property_identity_matches
 from core.editor_normalization import (
     COMPARABLE_EDITOR_COLUMNS, RISK_EDITOR_COLUMNS, RENOVATION_EDITOR_COLUMNS,
     normalize_comparable_editor_frame, normalize_risk_editor_frame, normalize_renovation_editor_frame,
@@ -543,6 +545,127 @@ def save_property_record(property_id: str, input_data: dict[str, Any], decision_
     log_event("PROPERTY", property_id, "UPSERT", {"decision_status": decision_status, "lifecycle_status": lifecycle_status})
 
 
+def load_property_into_analysis_form(property_id: str) -> bool:
+    """Restore a saved property, editable form snapshot, and linked source intake."""
+    existing_props = list_properties()
+    row = next((item for item in existing_props if str(item.get("property_id")) == str(property_id)), None)
+    if not row:
+        return False
+    payload = record_payload(row)
+    latest_saved = payload.get("latest_analysis") if isinstance(payload.get("latest_analysis"), dict) else {}
+    data = payload.get("input_data") if isinstance(payload.get("input_data"), dict) else {
+        "property": latest_saved.get("property", {}),
+        "survey": latest_saved.get("survey", {}),
+        "legal": latest_saved.get("legal", {}),
+        "costs": latest_saved.get("costs", {}),
+        "comparables": latest_saved.get("comparables", []),
+        "risk_register": latest_saved.get("risk_register", []),
+        "risk_reviewed": latest_saved.get("risk_reviewed", False),
+        "rules": latest_saved.get("rules", {}),
+    }
+
+    # Clear all prior-object form values first. This prevents values from one
+    # house leaking into another when the saved record has blank optional fields.
+    for state_key in list(st.session_state.keys()):
+        if str(state_key).startswith("na_"):
+            del st.session_state[state_key]
+    st.session_state["_na_persisted_form_state"] = {}
+    st.session_state["_initial_analysis_intake_history"] = []
+    st.session_state["_active_initial_analysis_intake_id"] = ""
+    st.session_state["_auction_event_history"] = []
+    st.session_state["na_analysis_step"] = 1
+
+    mapping = form_state_from_input_data(data, latest_saved)
+    for key, value in mapping.items():
+        st.session_state[key] = value
+
+    comparable_columns = COMPARABLE_EDITOR_COLUMNS
+    risk_columns = RISK_EDITOR_COLUMNS
+    renovation_columns = RENOVATION_EDITOR_COLUMNS
+    loaded_comps = data.get("comparables", latest_saved.get("comparables", [])) or []
+    loaded_risks = data.get("risk_register", latest_saved.get("risk_register", [])) or []
+    loaded_reno = (data.get("costs") or latest_saved.get("costs") or {}).get("renovation_items", [])
+
+    comp_frame = pd.DataFrame(loaded_comps) if loaded_comps else pd.DataFrame([{c: None for c in comparable_columns} for _ in range(5)])
+    risk_frame = pd.DataFrame(loaded_risks) if loaded_risks else pd.DataFrame([{c: None for c in risk_columns}])
+    reno_frame = pd.DataFrame(loaded_reno) if loaded_reno else pd.DataFrame([{c: None for c in renovation_columns} for _ in range(4)])
+    st.session_state.na_comparables_editor = normalize_comparable_editor_frame(comp_frame)
+    st.session_state.na_comparables_current = st.session_state.na_comparables_editor.to_dict(orient="records")
+    st.session_state.na_risk_editor = normalize_risk_editor_frame(risk_frame)
+    st.session_state.na_risk_current = st.session_state.na_risk_editor.to_dict(orient="records")
+    st.session_state.na_renovation_items_editor = normalize_renovation_editor_frame(reno_frame)
+    st.session_state.na_renovation_items_current = st.session_state.na_renovation_items_editor.to_dict(orient="records")
+    st.session_state.na_rab_estimate = (data.get("costs") or latest_saved.get("costs") or {}).get("renovation_ai_estimate")
+    st.session_state.na_risk_reviewed = bool(data.get("risk_reviewed", latest_saved.get("risk_reviewed", False)))
+
+    # The exact initial-analysis narrative and full Gemini extraction are
+    # restored from the immutable intake linked to the latest saved analysis.
+    analysis_id = str(latest_saved.get("analysis_id") or "")
+    intake_rows = [x for x in read_table("INITIAL_ANALYSIS_INTAKES") if str(x.get("property_id") or "") == str(property_id)]
+    intake_rows = sorted(intake_rows, key=lambda x: str(x.get("created_at") or ""))
+    intake_history = []
+    for intake_row in intake_rows:
+        intake_history.append({
+            **{k: intake_row.get(k) for k in ("intake_id", "analysis_id", "created_at", "source_hash", "schema_version", "model", "apply_status", "apply_mode")},
+            "payload": record_payload(intake_row),
+        })
+    st.session_state["_initial_analysis_intake_history"] = intake_history
+    st.session_state["_initial_analysis_archive_missing"] = not bool(intake_history)
+    linked_intake = next((x for x in intake_history if analysis_id and str(x.get("analysis_id") or "") == analysis_id), None)
+    if linked_intake is None and intake_history:
+        linked_intake = intake_history[-1]
+    if linked_intake:
+        st.session_state.na_initial_analysis_intake_version = str(linked_intake.get("intake_id") or "")
+        st.session_state["_active_initial_analysis_intake_id"] = str(linked_intake.get("intake_id") or "")
+        intake_payload = linked_intake.get("payload") if isinstance(linked_intake.get("payload"), dict) else {}
+        source = intake_payload.get("source") if isinstance(intake_payload.get("source"), dict) else {}
+        parsed = intake_payload.get("ai_extraction")
+        st.session_state.na_initial_analysis_raw = str(source.get("raw_text") or "")
+        if isinstance(parsed, dict):
+            st.session_state.na_initial_analysis_parsed = parsed
+        st.session_state.na_initial_analysis_cache_key = str(source.get("parser_cache_key") or "")
+        owner_application = intake_payload.get("owner_application") if isinstance(intake_payload.get("owner_application"), dict) else {}
+        if isinstance(owner_application.get("meta_snapshot"), dict):
+            st.session_state.na_initial_analysis_meta = owner_application.get("meta_snapshot")
+        st.session_state.na_initial_analysis_applied = bool(owner_application.get("applied", False))
+        st.session_state.na_initial_analysis_applied_at = str(owner_application.get("applied_at") or "")
+        st.session_state.na_initial_analysis_apply_mode = str(owner_application.get("apply_mode") or "")
+        st.session_state.na_initial_analysis_apply_warnings = owner_application.get("apply_warnings") or []
+
+    st.session_state["_auction_event_history"] = sorted(
+        [row for row in read_table("AUCTION_EVENTS") if str(row.get("property_id") or "") == str(property_id)],
+        key=lambda row: str(row.get("auction_date") or row.get("last_updated_at") or ""),
+        reverse=True,
+    )
+
+    location_snapshot = data.get("location_intelligence_snapshot") or latest_saved.get("location_intelligence_snapshot")
+    if location_snapshot:
+        st.session_state.na_location_intelligence_snapshot = location_snapshot
+
+    st.session_state.na_last_occupancy = st.session_state.get("na_survey_status", "Belum Survei")
+    for date_key in ("na_auction_date", "na_deposit_deadline"):
+        st.session_state.pop(f"{date_key}_picker", None)
+        st.session_state[f"{date_key}_user_edited"] = False
+    st.session_state.pop("na_rights_expiry_optional_picker", None)
+    for widget_key in [
+        "na_comparables_editor_widget", "na_comparables_editor_widget_v2",
+        "na_risk_editor_widget", "na_risk_editor_widget_v103", "na_risk_editor_widget_v104",
+        "na_renovation_items_widget", "na_renovation_items_widget_v103",
+        "na_renovation_items_widget_v104", "na_renovation_items_widget_v105",
+    ]:
+        st.session_state.pop(widget_key, None)
+
+    st.session_state.loaded_property_id = str(property_id)
+    st.session_state.current_analysis = None
+    st.session_state.current_inputs = None
+    st.session_state.parse_info = None
+    st.session_state.ai_review = None
+    st.session_state.ai_feasibility_brief = None
+    st.session_state.owner_decision = str(latest_saved.get("owner_decision") or "Belum diputuskan")
+    st.session_state.owner_decision_notes = str(latest_saved.get("owner_decision_notes") or "")
+    return True
+
+
 def set_default(key: str, value: Any):
     if key not in st.session_state: st.session_state[key] = value
 
@@ -807,24 +930,26 @@ elif page == "New Auction Analysis":
     st.caption("Data tiap langkah dipertahankan sementara di sesi aplikasi saat Anda berpindah langkah. Penyimpanan permanen ke Google Sheets dilakukan setelah Anda menjalankan Analisa / Update Data di langkah terakhir.")
     existing_props = list_properties()
     load_options = {"Buat objek baru": ""}
-    for p in existing_props: load_options[f"{p.get('lot_code') or p.get('property_id')} · {p.get('name','')} [{p.get('decision_status','')}] "] = p.get("property_id")
+    for p in existing_props:
+        pid_label = str(p.get("property_id") or "")
+        label = f"{p.get('lot_code') or pid_label} · {p.get('name','')} [{pid_label}] [{p.get('decision_status','')}]"
+        load_options[label] = pid_label
     chosen_load = st.selectbox("Muat objek tersimpan untuk koreksi / analisis ulang", list(load_options.keys()))
     if st.button("Muat objek terpilih"):
         pid = load_options[chosen_load]
         if not pid:
             for state_key in list(st.session_state.keys()):
-                if state_key.startswith("na_"):
+                if str(state_key).startswith("na_"):
                     del st.session_state[state_key]
             st.session_state["_na_persisted_form_state"] = {}
+            st.session_state["_initial_analysis_intake_history"] = []
+            st.session_state["_active_initial_analysis_intake_id"] = ""
+            st.session_state["_initial_analysis_archive_missing"] = False
+            st.session_state["_auction_event_history"] = []
             st.session_state["na_analysis_step"] = 1
-            st.session_state.pop("na_rights_expiry_optional_picker", None)
             st.session_state.loaded_property_id = ""
             st.session_state.current_analysis = None
             st.session_state.current_inputs = None
-            for date_key in ("na_auction_date", "na_deposit_deadline"):
-                st.session_state.pop(f"{date_key}_picker", None)
-                st.session_state[f"{date_key}_user_edited"] = False
-            st.session_state.pop("na_rights_expiry_optional_picker", None)
             st.session_state.parse_info = None
             st.session_state.ai_review = None
             st.session_state.ai_feasibility_brief = None
@@ -832,66 +957,109 @@ elif page == "New Auction Analysis":
             st.session_state.owner_decision_notes = ""
             st.success("Form dibersihkan. Siap membuat analisis objek baru.")
             st.rerun()
-        if pid:
-            st.session_state["_na_persisted_form_state"] = {}
-            st.session_state["na_analysis_step"] = 1
-            for intake_key in ("na_initial_analysis_raw", "na_initial_analysis_parsed", "na_initial_analysis_cache_key", "na_initial_analysis_cache_hit", "na_initial_analysis_apply_warnings"):
-                st.session_state.pop(intake_key, None)
-            row = next(x for x in existing_props if x.get("property_id") == pid)
-            payload = record_payload(row)
-            latest_saved = payload.get("latest_analysis") or {}
-            data = payload.get("input_data") or {
-                "property": latest_saved.get("property", {}),
-                "survey": latest_saved.get("survey", {}),
-                "legal": latest_saved.get("legal", {}),
-                "costs": latest_saved.get("costs", {}),
-                "comparables": latest_saved.get("comparables", []),
-                "risk_register": latest_saved.get("risk_register", []),
-                "risk_reviewed": latest_saved.get("risk_reviewed", False),
-                "rules": latest_saved.get("rules", {}),
-            }
-            mapping = form_state_from_input_data(data, latest_saved)
-            for k, v in mapping.items():
-                st.session_state[k] = v
-            for date_key in ("na_auction_date", "na_deposit_deadline"):
-                st.session_state.pop(f"{date_key}_picker", None)
-                st.session_state[f"{date_key}_user_edited"] = False
-            st.session_state.pop("na_rights_expiry_optional_picker", None)
-            st.session_state.na_last_occupancy = mapping.get("na_survey_status", "Belum Survei")
-            st.session_state.na_risk_reviewed = bool(data.get("risk_reviewed", latest_saved.get("risk_reviewed", False)))
-            comparable_columns = COMPARABLE_EDITOR_COLUMNS
-            risk_columns = RISK_EDITOR_COLUMNS
-            renovation_columns = RENOVATION_EDITOR_COLUMNS
-            loaded_comps = data.get("comparables", [])
-            loaded_risks = data.get("risk_register", [])
-            if loaded_comps:
-                comp_frame = pd.DataFrame(loaded_comps)
-            else:
-                comp_frame = pd.DataFrame([{c: None for c in comparable_columns} for _ in range(5)])
-            st.session_state.na_comparables_editor = normalize_comparable_editor_frame(comp_frame)
-            risk_frame_loaded = pd.DataFrame(loaded_risks) if loaded_risks else pd.DataFrame([{c: None for c in risk_columns}])
-            st.session_state.na_risk_editor = normalize_risk_editor_frame(risk_frame_loaded)
-            loaded_reno = data.get("costs", {}).get("renovation_items", [])
-            reno_frame = pd.DataFrame(loaded_reno) if loaded_reno else pd.DataFrame([{c: None for c in renovation_columns} for _ in range(4)])
-            st.session_state.na_renovation_items_editor = normalize_renovation_editor_frame(reno_frame)
-            st.session_state.na_rab_estimate = data.get("costs", {}).get("renovation_ai_estimate")
-            st.session_state.na_risk_reviewed = bool(data.get("risk_reviewed", False))
-            for widget_key in ["na_comparables_editor_widget", "na_comparables_editor_widget_v2", "na_risk_editor_widget", "na_risk_editor_widget_v103", "na_risk_editor_widget_v104", "na_renovation_items_widget", "na_renovation_items_widget_v103", "na_renovation_items_widget_v104", "na_renovation_items_widget_v105"]:
-                if widget_key in st.session_state: del st.session_state[widget_key]
-            st.session_state.loaded_property_id = pid
-            st.success("Data objek dimuat. Silakan koreksi dan analisis ulang.")
+        if load_property_into_analysis_form(pid):
+            st.success("Data objek, seluruh field form, editor, dan arsip intake terkait berhasil dimuat.")
             st.rerun()
+        else:
+            st.error("Objek tidak ditemukan di database. Muat ulang daftar properti dan coba lagi.")
 
     _restore_analysis_form_state()
+    if st.session_state.get("loaded_property_id"):
+        saved_documents = [
+            row for row in read_table("DOCUMENTS")
+            if str(row.get("property_id") or "") == str(st.session_state.get("loaded_property_id"))
+        ]
+        saved_documents.sort(key=lambda row: str(row.get("uploaded_at") or ""), reverse=True)
+        with st.expander(f"Dokumen dan foto sumber yang pernah diarsipkan ({len(saved_documents)})", expanded=False):
+            if saved_documents:
+                for document in saved_documents:
+                    file_name = str(document.get("file_name") or "Dokumen tanpa nama")
+                    uploaded_at = str(document.get("uploaded_at") or "waktu tidak tercatat")
+                    mime_type = str(document.get("mime_type") or "jenis file tidak tercatat")
+                    source_url = str(document.get("source_url") or "").strip()
+                    notes = str(document.get("notes") or "")
+                    st.markdown(f"**{file_name}** · {mime_type} · {uploaded_at}")
+                    if source_url.startswith(("https://", "http://")):
+                        st.markdown(f"[Buka file arsip]({source_url})")
+                    else:
+                        st.caption("Tautan file tidak tersedia. " + (notes or "Binary file mungkin belum diarsipkan."))
+                    if document.get("document_hash"):
+                        st.caption("SHA-256 / hash: " + str(document.get("document_hash")))
+            else:
+                st.caption("Belum ada dokumen atau foto yang disimpan untuk Property ID ini.")
+            st.caption("Uploader file tidak diisi ulang otomatis. Daftar ini menampilkan dokumen yang tercatat; file biner hanya dapat dibuka bila berhasil diarsipkan ke Google Drive.")
+
+        event_history = st.session_state.get("_auction_event_history") or []
+        with st.expander(f"Riwayat peristiwa lelang properti ({len(event_history)} event)", expanded=False):
+            if event_history:
+                event_view = [{
+                    "Auction Event ID": row.get("event_id"),
+                    "Tanggal lelang": row.get("auction_date"),
+                    "KPKNL": row.get("auction_office"),
+                    "Penjual": row.get("seller"),
+                    "Limit": row.get("auction_limit"),
+                    "Analysis ID terakhir": row.get("latest_analysis_id"),
+                } for row in event_history]
+                st.dataframe(pd.DataFrame(event_view), use_container_width=True, hide_index=True)
+            else:
+                st.caption("Belum ada peristiwa lelang yang tersimpan untuk Property ID ini.")
+            st.caption("Satu rumah fisik mempertahankan Property ID. Perubahan tanggal/waktu lelang membentuk Auction Event ID baru; setiap perhitungan ulang membentuk Analysis ID baru.")
 
     # Unified first-pass intake: one narrative report is parsed into the existing
     # Step 1-4 editors. This is a draft staging layer; Owner must review/apply it.
-    with st.expander("⚡ Editor Analisa Awal Terpadu — isi Langkah 1–4 otomatis", expanded=bool(st.session_state.get("na_initial_analysis_parsed"))):
+    with st.expander("⚡ Editor Analisa Awal Terpadu — isi Langkah 1–4 otomatis", expanded=bool(st.session_state.get("na_initial_analysis_parsed") or st.session_state.get("na_initial_analysis_raw"))):
         st.caption(
             "Tempel satu laporan riset awal yang memuat identitas lelang, lokasi/fasilitas, pembanding, risiko, kondisi bangunan, dan BoQ. "
             "Gemini mengekstrak sekali ke struktur Langkah 1–4; Python memvalidasi dan memasukkan harga satuan dari Pricebook bila tersedia. "
-            "Data tidak diterapkan otomatis sebelum Anda meninjau hasilnya."
+            "Data tidak diterapkan otomatis sebelum Anda meninjau hasilnya. Setelah Analisa disimpan, sumber asli, ekstraksi penuh, preview, "
+            "dan data hasil review Owner diarsipkan per Analysis ID."
         )
+        if st.session_state.get("loaded_property_id"):
+            st.caption("Properti tersimpan: " + str(st.session_state.get("loaded_property_id")) + " · Arsip preview dapat dipilih per Analysis ID.")
+            if st.session_state.get("_initial_analysis_archive_missing"):
+                st.warning("Analisis historis ini belum memiliki arsip sumber/Preview terpadu. Data terstruktur yang tersimpan tetap dapat dimuat, tetapi teks asli yang dahulu ditempel tidak dapat dipulihkan bila belum pernah diarsipkan.")
+        intake_history = st.session_state.get("_initial_analysis_intake_history") or []
+        if intake_history:
+            intake_labels_by_id = {}
+            for item in intake_history:
+                intake_id = str(item.get("intake_id") or "")
+                stamp = str(item.get("created_at") or "waktu tidak tercatat")
+                analysis_label = str(item.get("analysis_id") or "tanpa Analysis ID")
+                status_label = str(item.get("apply_status") or "UNKNOWN")
+                event_label = str(item.get("auction_event_id") or "tanpa Auction Event ID")
+                intake_labels_by_id[intake_id] = f"{stamp} · {analysis_label} · {event_label} · {status_label}"
+            intake_ids = list(intake_labels_by_id)
+            active_intake_id = str(st.session_state.get("_active_initial_analysis_intake_id") or st.session_state.get("na_initial_analysis_intake_version") or "")
+            if active_intake_id not in intake_ids:
+                active_intake_id = intake_ids[-1] if intake_ids else ""
+            current_index = intake_ids.index(active_intake_id) if active_intake_id in intake_ids else 0
+            st.selectbox(
+                "Arsip Preview Analisa Awal tersimpan",
+                intake_ids,
+                index=current_index,
+                format_func=lambda value: intake_labels_by_id.get(str(value), str(value)),
+                key="na_initial_analysis_intake_version",
+            )
+            selected_intake_id = str(st.session_state.get("na_initial_analysis_intake_version") or "")
+            if selected_intake_id and selected_intake_id != active_intake_id:
+                selected_intake = next((item for item in intake_history if str(item.get("intake_id") or "") == selected_intake_id), None)
+                if selected_intake:
+                    selected_payload = selected_intake.get("payload") if isinstance(selected_intake.get("payload"), dict) else {}
+                    selected_source = selected_payload.get("source") if isinstance(selected_payload.get("source"), dict) else {}
+                    selected_owner = selected_payload.get("owner_application") if isinstance(selected_payload.get("owner_application"), dict) else {}
+                    selected_parsed = selected_payload.get("ai_extraction")
+                    st.session_state.na_initial_analysis_raw = str(selected_source.get("raw_text") or "")
+                    st.session_state.na_initial_analysis_parsed = selected_parsed if isinstance(selected_parsed, dict) else None
+                    st.session_state.na_initial_analysis_cache_key = str(selected_source.get("parser_cache_key") or "")
+                    if isinstance(selected_owner.get("meta_snapshot"), dict):
+                        st.session_state.na_initial_analysis_meta = selected_owner.get("meta_snapshot")
+                    st.session_state.na_initial_analysis_applied = bool(selected_owner.get("applied", False))
+                    st.session_state.na_initial_analysis_applied_at = str(selected_owner.get("applied_at") or "")
+                    st.session_state.na_initial_analysis_apply_mode = str(selected_owner.get("apply_mode") or "")
+                    st.session_state.na_initial_analysis_apply_warnings = selected_owner.get("apply_warnings") or []
+                    st.session_state["_active_initial_analysis_intake_id"] = selected_intake_id
+                    st.rerun()
+            st.caption("Memilih versi arsip hanya memuat sumber dan preview. Data operasional Langkah 1–4 tidak berubah sampai Anda menekan tombol Terapkan hasil parsing.")
         st.text_area(
             "Laporan analisa awal objek (narasi lengkap)",
             key="na_initial_analysis_raw",
@@ -1059,6 +1227,8 @@ elif page == "New Auction Analysis":
                     patch = build_initial_analysis_patch(parsed_intake, dict(st.session_state), overwrite=overwrite)
                     apply_initial_analysis_patch(st.session_state, patch)
                     st.session_state.na_initial_analysis_apply_warnings = patch.get("_initial_analysis_apply_warnings", [])
+                    st.session_state.na_initial_analysis_applied = True
+                    st.session_state.na_initial_analysis_applied_at = iso_now()
                     st.session_state.na_analysis_step = 1
                     st.success("Hasil parsing diterapkan ke draft Langkah 1–4. Status legal, status hunian, struktur, dan persetujuan biaya tetap memerlukan konfirmasi Owner.")
                     st.rerun()
@@ -1402,6 +1572,17 @@ elif page == "New Auction Analysis":
                             st.caption(f"{proximity.get('term')}: {proximity.get('raw')} ({proximity.get('type')}) — berasal dari teks Owner; bukan rute terverifikasi.")
                 if location_preview.get("buyer_persona_signals"):
                     st.write("Sinyal calon pembeli: " + ", ".join(x.get("persona", "") for x in location_preview["buyer_persona_signals"]))
+        saved_location_snapshot = st.session_state.get("na_location_intelligence_snapshot") or {}
+        if saved_location_snapshot:
+            saved_result = saved_location_snapshot.get("result") if isinstance(saved_location_snapshot, dict) else None
+            if isinstance(saved_result, dict):
+                with st.expander("Snapshot historis pembacaan otomatis catatan lokasi", expanded=False):
+                    st.caption(
+                        f"Disimpan pada {saved_location_snapshot.get('generated_at') or 'waktu tidak tercatat'} · "
+                        f"Engine {saved_location_snapshot.get('engine_version') or 'versi lama'} · "
+                        "ini adalah hasil pada saat analisis sebelumnya disimpan, bukan hasil verifikasi eksternal."
+                    )
+                    st.json(saved_result)
         risk_signature = hashlib.sha256(safe_json(st.session_state.na_risk_current).encode("utf-8")).hexdigest()
         sync_review_confirmation(st.session_state, "na_risk_reviewed", "na_risk_reviewed_signature", risk_signature)
         st.checkbox("Saya sudah meninjau risiko yang relevan dan mitigasinya; saya memahami bahwa risiko yang belum terselesaikan dapat menahan keputusan GO.", key="na_risk_reviewed")
@@ -2107,7 +2288,22 @@ elif page == "New Auction Analysis":
             st.info("Studi tetap dapat dijalankan dengan data draft. Risk Register/RAB yang belum dikonfirmasi akan ditandai sebagai asumsi dan muncul pada checklist kesiapan.")
         if draft_comps < 3 and not st.session_state.get("na_owner_arv"):
             st.warning("Comparable se-kondisi masih kurang dan belum ada ARV asumsi Owner. Analisis tetap dapat dijalankan, tetapi profit/ROI/MAO mungkin belum dapat dihitung.")
-        analysis_ready = st.button("🚀 SUSUN FEASIBILITY STUDY", type="primary", use_container_width=True, key="na_run_underwriting")
+        identity_candidate = {
+            "lot_code": st.session_state.get("na_lot_code", ""),
+            "name": st.session_state.get("na_name", ""),
+            "address": st.session_state.get("na_address", ""),
+            "complex_name": st.session_state.get("na_complex", ""),
+            "certificate_type": st.session_state.get("na_certificate", ""),
+            "certificate_no": st.session_state.get("na_certificate_no", ""),
+            "auction_url": st.session_state.get("na_auction_url", ""),
+        }
+        identity_matches = [] if st.session_state.get("loaded_property_id") else find_property_identity_matches(identity_candidate, existing_props)
+        identity_blocked = bool(identity_matches)
+        if identity_matches:
+            st.error("Potensi duplikasi properti terdeteksi. Sistem menahan analisis baru agar rumah yang sama tidak mendapat Property ID kedua.")
+            st.dataframe(pd.DataFrame(identity_matches), use_container_width=True, hide_index=True)
+            st.info("Pilih Property ID yang sudah ada pada dropdown 'Muat objek tersimpan' di bagian atas, lalu klik 'Muat objek terpilih'. Setelah itu koreksi data yang diperlukan dan jalankan analisis ulang. Setiap analisis tetap memperoleh Analysis ID baru.")
+        analysis_ready = st.button("🚀 SUSUN FEASIBILITY STUDY", type="primary", use_container_width=True, key="na_run_underwriting", disabled=identity_blocked)
         st.button("← KEMBALI KE PEMBANDING", use_container_width=True, on_click=_persist_and_go_analysis_step, args=(3,), key="na_back_step_3")
     if analysis_ready:
         property_data = {
@@ -2127,7 +2323,7 @@ elif page == "New Auction Analysis":
             "risk_adjusted_ceiling": st.session_state.na_risk_ceiling, "npoptkp_eligible": st.session_state.na_npoptkp_eligible,
             "fatal_access_or_environment_confirmed": bool(st.session_state.get("na_fatal_access_environment", False)),
         }
-        survey_data = {"survey_status": st.session_state.na_survey_status, "occupancy_status": st.session_state.na_survey_status, "survey_date": st.session_state.na_survey_date, "possession_cost": st.session_state.na_possession_cost, "possession_risk_reserve": st.session_state.na_possession_risk_reserve, "possession_months": st.session_state.na_possession_months, "road_width_m": st.session_state.na_road_width, "access": st.session_state.na_access, "physical_condition": st.session_state.na_physical_condition, "structure_verified_safe": bool(st.session_state.get("na_structure_verified_safe", False)), "owner_assessed_structure_safe": bool(st.session_state.get("na_owner_assessed_structure_safe", False)), "building_age_years": st.session_state.get("na_building_age_years"), "structure_assessment_notes": st.session_state.get("na_structure_assessment_notes", ""), "interior_inspected": st.session_state.na_interior_inspected, "fatal_security_threat_confirmed": bool(st.session_state.get("na_fatal_security_threat", False)), "possession_plan_confirmed": bool(st.session_state.get("na_possession_plan_confirmed", False)), "facade_description": st.session_state.na_facade_manual, "survey_notes": st.session_state.na_survey_notes, "location_context": st.session_state.get("na_location_context", ""), "initial_analysis_intake": st.session_state.get("na_initial_analysis_meta", {})}
+        survey_data = {"survey_status": st.session_state.na_survey_status, "occupancy_status": st.session_state.na_survey_status, "survey_date": st.session_state.na_survey_date, "possession_cost": st.session_state.na_possession_cost, "possession_risk_reserve": st.session_state.na_possession_risk_reserve, "possession_months": st.session_state.na_possession_months, "road_width_m": st.session_state.na_road_width, "access": st.session_state.na_access, "physical_condition": st.session_state.na_physical_condition, "structure_verified_safe": bool(st.session_state.get("na_structure_verified_safe", False)), "owner_assessed_structure_safe": bool(st.session_state.get("na_owner_assessed_structure_safe", False)), "building_age_years": st.session_state.get("na_building_age_years"), "structure_assessment_notes": st.session_state.get("na_structure_assessment_notes", ""), "interior_inspected": st.session_state.na_interior_inspected, "fatal_security_threat_confirmed": bool(st.session_state.get("na_fatal_security_threat", False)), "possession_plan_confirmed": bool(st.session_state.get("na_possession_plan_confirmed", False)), "facade_ai_description": st.session_state.get("na_facade_ai", ""), "facade_description": st.session_state.na_facade_manual, "survey_notes": st.session_state.na_survey_notes, "location_context": st.session_state.get("na_location_context", ""), "initial_analysis_intake": st.session_state.get("na_initial_analysis_meta", {})}
         legal_data = {"identity_verified": bool(st.session_state.na_legal_verified or st.session_state.get("na_skpt_verified", False)), "skpt_verified": bool(st.session_state.get("na_skpt_verified", False)), "skpt_notes": st.session_state.get("na_skpt_notes", ""), "original_certificate_status": st.session_state.get("na_original_certificate_status", "Belum diverifikasi"), "dispute_detected": st.session_state.na_dispute, "fatal_legal_issue_confirmed": bool(st.session_state.get("na_fatal_legal_confirmed", False)), "tax_rules_verified": st.session_state.na_tax_verified, "tax_region": st.session_state.na_tax_region, "tax_rule_source_url": st.session_state.na_tax_rule_source}
         renovation_items_data = [r for r in st.session_state.get("na_renovation_items_current", []) if str(r.get("work_item") or "").strip()]
         renovation_rab_summary = summarize_rab_totals(renovation_items_data)
@@ -2204,11 +2400,19 @@ elif page == "New Auction Analysis":
                 "risk_reserve_use_max_pct": st.session_state.get("na_mc_reserve_use_max", 100),
             },
         }
-        inputs = {"property": property_data, "survey": survey_data, "legal": legal_data, "costs": costs_data, "comparables": comp_data, "risk_register": risk_data, "risk_reviewed": risk_reviewed, "market_ai_assessment": market_ai_assessment, "owner_valuation": owner_valuation_data, "scenario_settings": scenario_settings}
-        result = run_underwriting(inputs, liquidity, rules)
+        location_source_hash = hashlib.sha256(safe_json({"location_context": survey_data.get("location_context", ""), "risk_register": risk_data}).encode("utf-8")).hexdigest()
+        location_intelligence_snapshot = {
+            "engine_version": APP_VERSION,
+            "generated_at": iso_now(),
+            "input_hash": location_source_hash,
+            "result": extract_owner_location_intelligence(survey_data.get("location_context", ""), risk_data),
+        }
         property_id = st.session_state.loaded_property_id or new_id("PROP")
+        auction_event_id = build_auction_event_id(property_id, property_data)
         analysis_id = new_id("ANL")
-        snapshot = {"analysis_id": analysis_id, "property_id": property_id, "analyzed_at": iso_now(), "property": property_data, "survey": survey_data, "legal": legal_data, "costs": costs_data, "comparables": comp_data, "risk_reviewed": risk_reviewed, "risk_register": risk_data, "market_ai_assessment": market_ai_assessment, "owner_valuation": owner_valuation_data, "scenario_settings": scenario_settings, "rules": rules, "liquidity": liquidity, "document_extraction": st.session_state.parse_info or {}, **result}
+        inputs = {"property": property_data, "survey": survey_data, "legal": legal_data, "costs": costs_data, "comparables": comp_data, "risk_register": risk_data, "risk_reviewed": risk_reviewed, "market_ai_assessment": market_ai_assessment, "owner_valuation": owner_valuation_data, "scenario_settings": scenario_settings, "location_intelligence_snapshot": location_intelligence_snapshot, "property_id": property_id, "auction_event_id": auction_event_id, "form_state_snapshot": build_form_state_snapshot(st.session_state)}
+        result = run_underwriting(inputs, liquidity, rules)
+        snapshot = {"analysis_id": analysis_id, "property_id": property_id, "auction_event_id": auction_event_id, "analyzed_at": iso_now(), "property": property_data, "survey": survey_data, "legal": legal_data, "costs": costs_data, "comparables": comp_data, "risk_reviewed": risk_reviewed, "risk_register": risk_data, "market_ai_assessment": market_ai_assessment, "owner_valuation": owner_valuation_data, "scenario_settings": scenario_settings, "location_intelligence_snapshot": location_intelligence_snapshot, "rules": rules, "liquidity": liquidity, "document_extraction": st.session_state.parse_info or {}, **result}
         st.session_state.ai_review = None
         st.session_state.ai_feasibility_brief = None
         st.session_state.ai_feasibility_error = ""
@@ -2781,7 +2985,52 @@ elif page == "New Auction Analysis":
                 old = next((p for p in list_properties() if p.get("property_id") == propid), None)
                 lifecycle = old.get("lifecycle_status", "PROSPECT") if old else "PROSPECT"
                 save_property_record(propid, st.session_state.current_inputs, decision["status"], lifecycle, latest)
+                event_id = str(snap.get("auction_event_id") or "")
+                if event_id:
+                    old_event = next((row for row in read_table("AUCTION_EVENTS") if str(row.get("event_id") or "") == event_id), None)
+                    event_payload = {
+                        "property": snap.get("property") or {},
+                        "auction_schedule": {
+                            "auction_date": snap.get("property", {}).get("auction_date"),
+                            "auction_time": snap.get("property", {}).get("auction_time"),
+                            "deposit_deadline": snap.get("property", {}).get("deposit_deadline"),
+                            "payment_deadline": snap.get("property", {}).get("payment_deadline"),
+                            "payment_deadline_basis": snap.get("property", {}).get("payment_deadline_basis"),
+                            "payment_deadline_source": snap.get("property", {}).get("payment_deadline_source"),
+                        },
+                        "latest_analysis_reference": {
+                            "analysis_id": snap.get("analysis_id"),
+                            "analyzed_at": snap.get("analyzed_at"),
+                            "decision_status": decision.get("status"),
+                        },
+                    }
+                    upsert_record("AUCTION_EVENTS", "event_id", {
+                        "event_id": event_id,
+                        "property_id": propid,
+                        "auction_date": snap.get("property", {}).get("auction_date"),
+                        "auction_time": snap.get("property", {}).get("auction_time"),
+                        "auction_office": snap.get("property", {}).get("auction_office"),
+                        "seller": snap.get("property", {}).get("seller"),
+                        "auction_type": snap.get("property", {}).get("auction_type"),
+                        "auction_url": snap.get("property", {}).get("auction_url"),
+                        "auction_limit": snap.get("property", {}).get("auction_limit"),
+                        "first_seen_at": (old_event or {}).get("first_seen_at") or iso_now(),
+                        "last_updated_at": iso_now(),
+                        "latest_analysis_id": snap.get("analysis_id"),
+                        "event_status": "RECORDED",
+                        "payload": event_payload,
+                    })
                 upsert_record("ANALYSIS_HISTORY", "analysis_id", {"analysis_id": snap["analysis_id"], "property_id": propid, "analyzed_at": snap["analyzed_at"], "decision_status": decision["status"], "eligibility_index_pct": snap["eligibility_index_pct"], "conservative_arv": mkt.get("conservative_exit"), "max_bid": tiers.get("max_bid"), "roi_at_limit_pct": at.get("roi_pct"), "payload": latest})
+                intake_archive = build_initial_analysis_intake_record(
+                    property_id=propid,
+                    analysis_id=snap["analysis_id"],
+                    auction_event_id=snap.get("auction_event_id", ""),
+                    created_at=iso_now(),
+                    session_state=st.session_state,
+                    owner_reviewed_inputs=st.session_state.current_inputs or {},
+                )
+                if intake_archive:
+                    upsert_record("INITIAL_ANALYSIS_INTAKES", "intake_id", intake_archive)
                 upsert_record("SURVEYS", "survey_id", {"survey_id": f"{snap['analysis_id']}-SRV", "property_id": propid, "updated_at": iso_now(), "survey_status": snap["survey"].get("survey_status"), "occupancy_status": snap["survey"].get("occupancy_status"), "payload": snap["survey"]})
                 upsert_record("COST_ESTIMATES", "estimate_id", {"estimate_id": f"{snap['analysis_id']}-CST", "property_id": propid, "analysis_id": snap["analysis_id"], "updated_at": iso_now(), "payload": {"costs": snap["costs"], "rules": snap["rules"]}})
                 existing_risk_ids = {str(x.get("risk_id")) for x in read_table("RISK_REGISTER")}
@@ -2789,7 +3038,7 @@ elif page == "New Auction Analysis":
                 for idx, risk in enumerate(snap.get("risk_register", []), start=1):
                     risk_id = f"{snap['analysis_id']}-RISK{idx:02d}"
                     if risk_id in existing_risk_ids: continue
-                    risk_records.append({"risk_id": risk_id, "property_id": propid, "analysis_id": snap["analysis_id"], "category": risk.get("category"), "risk_description": risk.get("risk_description"), "probability_1_5": risk.get("probability_1_5"), "impact_1_5": risk.get("impact_1_5"), "severity_score": to_float(risk.get("probability_1_5")) * to_float(risk.get("impact_1_5")), "cost_reserve": risk.get("cost_reserve"), "critical": bool(risk.get("critical", False)), "mitigation": risk.get("mitigation"), "status": risk.get("status"), "created_at": iso_now()})
+                    risk_records.append({"risk_id": risk_id, "property_id": propid, "analysis_id": snap["analysis_id"], "category": risk.get("category"), "risk_description": risk.get("risk_description"), "probability_1_5": risk.get("probability_1_5"), "impact_1_5": risk.get("impact_1_5"), "severity_score": to_float(risk.get("probability_1_5")) * to_float(risk.get("impact_1_5")), "cost_reserve": risk.get("cost_reserve"), "critical": bool(risk.get("critical", False)), "mitigation": risk.get("mitigation"), "status": risk.get("status"), "created_at": iso_now(), "exit_price_discount_pct": risk.get("exit_price_discount_pct"), "holding_delay_months": risk.get("holding_delay_months"), "impact_basis": risk.get("impact_basis"), "hard_stop_confirmed": bool(risk.get("hard_stop_confirmed", False)), "payload": risk})
                 if risk_records:
                     if repo: repo.append_records("RISK_REGISTER", risk_records); cached_read.clear()
                     else: st.session_state.local_db["RISK_REGISTER"].extend(risk_records)

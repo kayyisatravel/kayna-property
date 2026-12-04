@@ -1,0 +1,29 @@
+PFMS V1.0.30.3 — VALIDATION RECORD
+Date: 2026-12-04 (Asia/Jakarta)
+
+Automated checks
+- Python compileall: PASS (app.py, config.py, core/, services/, storage/, reports/, tests/)
+- Full pytest suite: PASS — 370 passed, 0 failed (21.68 seconds)
+- New persistence/property-identity test module: included in full suite
+- Python source files in release tree: 88
+- Repository files considered for full package (before validation/manifest): 192
+
+V1.0.30.3 coverage
+- Form state restoration, including survey/structure/facade and editable na_* fields
+- Original pasted source, complete AI extraction, Step 1–4 preview, and Owner-reviewed snapshot archive
+- Immutable/content-addressed intake versioning linked to property_id, auction_event_id, analysis_id
+- Conservative duplicate identity gate; no name-only matching
+- Auction event history and additive Google Sheets schema migration
+- Dedicated Risk Register fields plus complete payload preservation
+
+Not covered by local automated checks
+- Live Streamlit deployment/UI behavior in the user environment
+- Live Gemini API credentials/model response behavior
+- Live Google Sheets account permissions, workbook write, and migration against the user workbook
+- Google Drive binary document/photo archival; requires valid DRIVE_FOLDER_ID and access
+
+Important migration limitations
+- Existing V1.0.30.2 records are not automatically merged or rewritten.
+- Original source text and exact Preview cannot be recreated for legacy records if they were never archived.
+- Existing duplicate Property IDs must be reconciled with their child rows/history before any deletion or merge.
+- New schema additions are additive; back up the Google Sheets workbook before deployment.
