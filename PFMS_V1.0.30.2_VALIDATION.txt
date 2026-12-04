@@ -1,0 +1,51 @@
+PFMS V1.0.30.2 — VALIDATION LOG
+Date: 2026-12-04
+Base package: V1.0.30.1
+
+PYTHON COMPILATION
+- py_compile app.py config.py services/initial_analysis_parser.py core/initial_analysis_mapping.py core/underwriting.py core/buyer_exit_engine.py
+- Result: PASS
+
+TARGETED REGRESSION
+- pytest -q tests/test_v130_unified_initial_analysis.py tests/test_partial_underwriting.py tests/test_v128_buyer_aware_exit.py tests/test_user_boq.py tests/test_v124_static_app_safety.py
+- Result: 72 passed
+
+FULL REGRESSION (SPLIT RUN FOR PROCESS STABILITY)
+- pytest -q -k 'not test_report_surfaces_location_findings_and_risk_impact_inputs'
+- Result: 359 passed, 1 deselected
+- pytest -q tests/test_v129_location_risk_integration.py::test_report_surfaces_location_findings_and_risk_impact_inputs
+- Result: 1 passed
+- Combined coverage: 360 passed, 0 failed. The one report-generation test was run separately in a fresh process; these results are not represented as one single-process full-suite run.
+
+COVERED FIX AREAS
+- Ten comparable candidates retained in the editor as pending when per-listing URL evidence is not linked.
+- Pending candidate exclusion from the primary valuation path; Gemini market review cannot remove that evidence gate.
+- BoQ priority normalization and explicit conditional-priority preservation.
+- Twelve-line BoQ with eight Pricebook-matched items and four unpriced items; positive priced subtotal remains visible with incomplete status.
+- Zero/blank volume or unit rate blocks REPAIR underwriting while AS-IS stays independent.
+- Renovation-needed survey without BoQ blocks REPAIR.
+- ARV below FMV AS-IS blocks REPAIR pending valuation reconciliation.
+- Inverted BoQ quantity range is cleared and annotated without parser failure.
+- Unified BoQ prevents duplicate legacy Gemini RAB parsing.
+
+NOT PERFORMED IN THIS LOCAL BUILD
+- Live Gemini API request with Owner credentials.
+- Live Google Sheets read/write test.
+- Streamlit deployment/browser smoke test.
+- Any changes to the Owner's production database or secrets.
+
+Package integrity and prohibited-file checks are performed after ZIP assembly and recorded in the release manifest/package verification output.
+
+FULL SOURCE COMPILATION
+- Compiled all 85 Python source files using Python compile(); no syntax errors.
+
+RELEASE ZIP VALIDATION
+- Archive: property-flipper-management-system-v1.0.30.2.zip
+- ZIP CRC/integrity: PASS (ZipFile.testzip() returned None).
+- Prohibited files found: 0.
+- Excluded: __pycache__, *.pyc/*.pyo, pytest/cache folders, logs, .env files, .streamlit/secrets.toml, private service-account/credential key files, nested ZIPs.
+- .streamlit/config.toml and .streamlit/secrets.toml.example are retained.
+- The archive includes full application source, tests, templates, docs, patch notes, release guide, validation log and patch manifest.
+
+DEPLOYMENT NOTE
+- Local verification does not certify live external integrations. Complete the staging smoke test in PFMS_V1.0.30.2_RELEASE_GUIDE.md before production rollout.

@@ -1,8 +1,12 @@
 # KAYNA PROPERTY MANAGEMENT SYSTEM
 
-**Current release: V1.0.30.1**
+**Current release: V1.0.30.2**
 
 V1.0.30 adds a unified initial-analysis intake: Owner pastes one complete research/underwriting narrative, Gemini extracts structured data for existing Steps 1–4 in one logical request, and Python validates evidence, normalizes units, protects unverified claims, applies deterministic Pricebook rates, and prepares a reviewable draft. Cache keys include the parser schema and model; recent session results and the existing DOCUMENTS extraction store prevent redundant calls. Owner approval remains required before applying parsed data.
+
+# PFMS V1.0.30.2 — Comparable Review, Unified BoQ & Underwriting Cost Gate
+
+V1.0.30.2 retains every named comparable candidate in the existing editor, but only candidates with matching listing evidence, price proof and individually linked URL are active in valuation. Pending candidates remain visibly flagged and excluded from the Market Engine. The unified BoQ is the Step 4 source of truth; the legacy second Gemini pass is skipped when it is already present. Missing/zero prices or volumes keep RAB incomplete and block REPAIR profit/ROI, stress test, Monte Carlo and MAO, while the independent AS-IS analysis remains available. A calculated ARV below FMV AS-IS also triggers a mandatory review gate. No Google Sheets schema migration is required.
 
 # PFMS V1.0.30.1 — Unified Initial Analysis Intake Schema Compatibility Fix
 
@@ -384,6 +388,16 @@ V1.0.25.2.1 memperbaiki kompatibilitas tipe data seluruh editor Risiko, Pembandi
 - Add potential duplicate comparable detection that flags for Owner review without auto-deleting listings.
 - Defer Bayesian posterior, Kalman trend, conformal prediction and survival analysis until Kayna has structured local outcome/time-series data. See `docs/PROBABILISTIC_UNDERWRITING_AND_MODEL_GOVERNANCE_V1.0.27.md`.
 
+
+## V1.0.30.2 — Comparable Review, Unified BoQ & Underwriting Cost Gate
+
+- Keep all named comparable candidates in the existing Comparable Editor. Only fully evidence-linked candidates are eligible for the primary Market Engine; pending records keep candidate prices/notes for Owner review and are automatically excluded from primary valuation.
+- Use structured BoQ from Unified Initial Analysis as the Step 4 source of truth. Do not parse or send the same BoQ through the legacy Gemini RAB flow again.
+- Unrecognized/missing AI priority labels default to `Disarankan` so extracted rows do not silently disappear from the base RAB; explicit `Bersyarat` and excluded priorities remain excluded until Owner review.
+- Display priced subtotal and unpriced list separately. A blank/zero quantity or unit price is incomplete, not zero cost. REPAIR underwriting is gated until required baseline scope is quantified and priced.
+- Suppress REPAIR profit, ROI, stress test, Monte Carlo, and MAO when the RAB is incomplete; preserve AS-IS exit calculations as a separate route.
+- Flag ARV below FMV AS-IS as a valuation hierarchy conflict and block REPAIR MAO until comparable pools/condition bases are reconciled.
+- No Google Sheets header/schema migration, new dependency, or credential-file change.
 
 ## V1.0.30.1 — Unified Intake Gemini Schema Compatibility Fix
 

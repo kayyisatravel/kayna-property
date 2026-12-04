@@ -118,7 +118,7 @@ def test_step_navigation_clamps_step_number_to_valid_range():
 
 def test_release_version_is_1030_and_column_layouts_do_not_exceed_four():
     config_text = Path("config.py").read_text(encoding="utf-8")
-    assert 'APP_VERSION = "1.0.30.1"' in config_text
+    assert 'APP_VERSION = "1.0.30.2"' in config_text
     tree = ast.parse(_app_source())
     oversized = []
     for node in ast.walk(tree):
@@ -142,3 +142,11 @@ def test_payment_date_ui_distinguishes_official_document_date_from_internal_esti
     assert 'st.session_state.get("na_payment_deadline_source") == "Dokumen KPKNL"' in source
     assert "Batas pelunasan yang tertulis pada dokumen KPKNL" in source
     assert "Informasi internal jika menang pada tanggal lelang" in source
+
+
+def test_market_ai_review_cannot_override_pending_source_verification_gate():
+    source = _app_source()
+    assert 'and not bool(row.get("ai_exclude_from_primary"))' in source
+    assert "Pending source evidence must not be upgraded by a Gemini quality review" in source
+    assert "Kandidat pending tetap terlihat di editor tetapi dikecualikan dari valuasi utama" in source
+    assert "tetap berada di editor, alasan verifikasi" in source

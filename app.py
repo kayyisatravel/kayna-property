@@ -1008,14 +1008,17 @@ elif page == "New Auction Analysis":
                     st.markdown("**Buyer Demand & Positioning (diteruskan ke Location/Market Intelligence)**")
                     st.json(demand_preview)
                 st.markdown("**Langkah 3 — Pembanding pasar**")
-                comp_preview = parsed_intake.get("comparables") or []
+                comp_preview = parsed_intake.get("comparable_candidates") or parsed_intake.get("comparables") or []
                 if comp_preview:
+                    validated_count = int(counts.get("comparables") or 0)
+                    pending_count = int(counts.get("comparables_pending_review") or 0)
+                    st.caption(f"Total kandidat diekstrak: {len(comp_preview)} · tervalidasi otomatis: {validated_count} · menunggu verifikasi Owner: {pending_count}. Kandidat pending tetap masuk editor dengan tanda exclude dari Market Engine.")
                     st.dataframe(pd.DataFrame(comp_preview), use_container_width=True, hide_index=True)
                 else:
-                    st.caption("Tidak ada pembanding yang berhasil dipetakan menjadi baris bernama + harga dengan evidence yang memadai.")
+                    st.caption("Tidak ada kandidat pembanding bernama yang berhasil diekstrak dari laporan.")
                 unmapped_comps = parsed_intake.get("unmapped_comparables") or []
                 if unmapped_comps:
-                    with st.expander(f"Pembanding ditahan dari editor ({len(unmapped_comps)})", expanded=True):
+                    with st.expander(f"Detail kandidat pending — tetap berada di editor, alasan verifikasi ({len(unmapped_comps)})", expanded=True):
                         st.dataframe(pd.DataFrame(unmapped_comps), use_container_width=True, hide_index=True)
                 st.markdown("**Langkah 4 — BoQ / RAB**")
                 boq_preview = parsed_intake.get("boq") or []
@@ -1519,7 +1522,7 @@ elif page == "New Auction Analysis":
             "date_found_basis": st.column_config.TextColumn("Dasar tanggal ditemukan", disabled=True),
             "adjustment_pct": st.column_config.NumberColumn("Penyesuaian (%)", help="Penyesuaian total harga pembanding agar sebanding dengan target; harus memiliki alasan."),
             "ai_adjustment_rationale": st.column_config.TextColumn("Alasan saran AI", disabled=True, help="Catatan dari Gemini. Periksa sebelum menggunakan penyesuaian."),
-            "ai_exclude_from_primary": st.column_config.CheckboxColumn("Keluarkan dari valuasi utama?", help="Hanya aktif bila Anda menyetujui saran untuk mengeluarkan listing ini dari pembanding utama."),
+            "ai_exclude_from_primary": st.column_config.CheckboxColumn("Keluarkan dari valuasi utama?", help="Kandidat berstatus pending harus tetap dikecualikan sampai Owner memverifikasi kutipan harga dan URL listing individual. Jangan hapus tanda exclude hanya karena saran AI."),
         })
         edited_normalized = normalize_comparable_editor_frame(edited)
         for date_col in ("listing_date", "date_found"):
@@ -1527,12 +1530,30 @@ elif page == "New Auction Analysis":
                 edited_normalized[date_col] = edited_normalized[date_col].apply(comparable_date_to_iso)
         st.session_state.na_comparables_editor = edited_normalized.copy()
         st.session_state.na_comparables_current = edited_normalized.to_dict(orient="records")
-        if st.session_state.get("na_initial_analysis_meta", {}).get("counts", {}).get("comparables"):
-            st.info("Pembanding dari Editor Analisa Awal Terpadu sudah dimuat. Gunakan parser Gemini di bawah hanya untuk listing TAMBAHAN yang belum tercakup, agar tidak memproses ulang data yang sama.")
+        intake_counts = (st.session_state.get("na_initial_analysis_meta", {}).get("counts") or {})
+        intake_comp_candidates = int(intake_counts.get("comparables_candidates") or intake_counts.get("comparables") or 0)
+        intake_comp_validated = int(intake_counts.get("comparables") or 0)
+        intake_comp_pending = int(intake_counts.get("comparables_pending_review") or 0)
+        if intake_comp_candidates:
+            st.info(
+                f"{intake_comp_candidates} kandidat pembanding dari Analisa Awal Terpadu sudah dimuat "
+                f"({intake_comp_validated} tervalidasi otomatis, {intake_comp_pending} pending). "
+                "Kandidat pending tetap terlihat di editor tetapi dikecualikan dari valuasi utama. "
+                "Verifikasi sumber, kutipan harga, dan URL listing individual sebelum mengubah tanda exclude. "
+                "Gunakan parser Gemini di bawah hanya untuk listing TAMBAHAN yang belum tercakup."
+            )
         st.markdown("#### Pemeriksaan kualitas listing dengan AI (opsional)")
         st.caption("Gemini membantu menilai relevansi setiap listing, menemukan data yang janggal, dan menyarankan penyesuaian hanya bila perbedaannya terlihat pada input. Gemini tidak mencari harga transaksi yang tidak tersedia dan tidak menetapkan ARV akhir. Python tetap menghitung valuasi.")
         market_review_rows = edited_normalized.to_dict(orient="records")
-        market_review_positions = [i for i, row in enumerate(market_review_rows) if str(row.get("name") or "").strip() and to_float(row.get("price")) > 0 and (to_float(row.get("land_area")) > 0 or to_float(row.get("building_area")) > 0)]
+        # Pending source evidence must not be upgraded by a Gemini quality review.
+        # Only Owner-verified / currently included rows are sent to the AI review.
+        market_review_positions = [
+            i for i, row in enumerate(market_review_rows)
+            if str(row.get("name") or "").strip()
+            and to_float(row.get("price")) > 0
+            and (to_float(row.get("land_area")) > 0 or to_float(row.get("building_area")) > 0)
+            and not bool(row.get("ai_exclude_from_primary"))
+        ]
         market_review_comps = [market_review_rows[i] for i in market_review_positions]
         market_review_subject = {
             "name": st.session_state.get("na_name", ""), "address": st.session_state.get("na_address", ""),
@@ -1702,20 +1723,21 @@ elif page == "New Auction Analysis":
     if active_step == 4:
         st.subheader("Biaya proyek dan target")
         rules = get_rules()
-        st.markdown("### RAB renovasi — AI-assisted draft")
-        st.caption("Masukkan deskripsi kondisi dan, bila tersedia, tabel BoQ berisi Item Pekerjaan, Estimasi Volume, dan Satuan. Volume BoQ pengguna dipertahankan; jika BoQ tidak diberikan, Python menyiapkan allowance awal dari LT/LB dan profil rumah. Gemini membantu menilai lingkup serta mengusulkan harga satuan. Semua hasil tetap draft untuk diperiksa.")
+        st.markdown("### RAB renovasi — BoQ terpadu + Pricebook Python")
+        unified_boq_present = bool(st.session_state.get("na_initial_analysis_meta", {}).get("counts", {}).get("boq_items")) and bool(st.session_state.get("na_renovation_items_current") or [])
+        st.caption("BoQ dari Analisa Awal Terpadu merupakan sumber utama Step 4. Python menghitung harga satuan dari Pricebook regional; item di luar katalog tetap kosong sampai Owner memasukkan quotation/override. Jangan kirim ulang BoQ yang sama ke Gemini.")
         set_default("na_renovation_category", "Auto sesuai kondisi umum")
         rab_category_options = RENOVATION_CATEGORIES
         if st.session_state.na_renovation_category not in rab_category_options: rab_category_options = rab_category_options + [st.session_state.na_renovation_category]
         st.selectbox("Kategori / lingkup RAB", rab_category_options, key="na_renovation_category", help="Pilih Auto agar kategori utama dalam deskripsi rinci dibaca AI/Python. Pilihan manual akan mengesampingkan kategori pada narasi. Untuk pekerjaan struktur, volume tetap wajib dari desain/engineer.")
         set_default("na_rab_condition_description", "")
         st.text_area("Deskripsi kondisi aktual dan pekerjaan yang terlihat/diperlukan", key="na_rab_condition_description", height=115, placeholder="Tempel kondisi properti dan tabel BoQ. Format Markdown atau tabel yang disalin dari Excel/Google Sheets (tab-separated) didukung.")
-        boq_preview_rows = parse_user_boq_table(st.session_state.get("na_rab_condition_description", ""))
+        boq_preview_rows = [] if unified_boq_present else parse_user_boq_table(st.session_state.get("na_rab_condition_description", ""))
         if boq_preview_rows:
             st.success(f"BoQ terdeteksi sebelum analisis: {len(boq_preview_rows)} item. Nama pekerjaan, volume, dan satuan dari input Anda akan dipertahankan.")
             with st.expander("Pratinjau BoQ yang akan dikirim ke Gemini", expanded=False):
                 st.dataframe(pd.DataFrame([{"Kelompok": r.get("subcategory"), "Item pekerjaan": r.get("work_item"), "Volume": r.get("quantity"), "Satuan": r.get("unit"), "Status awal": r.get("priority")} for r in boq_preview_rows]), use_container_width=True, hide_index=True)
-        elif any(token in st.session_state.get("na_rab_condition_description", "").lower() for token in ["estimasi volume", "item pekerjaan", "boq"]):
+        elif not unified_boq_present and any(token in st.session_state.get("na_rab_condition_description", "").lower() for token in ["estimasi volume", "item pekerjaan", "boq"]):
             st.warning("Teks tampaknya memuat BoQ, tetapi belum ada baris yang terbaca. Pastikan header memuat Item Pekerjaan, Estimasi Volume, dan Satuan. Anda boleh memakai tabel Markdown dengan tanda | atau menempel langsung tabel Excel/Google Sheets yang dipisahkan tab.")
         available_rab_files: list[tuple[bytes, str, str]] = []
         if uploaded is not None:
@@ -1723,10 +1745,10 @@ elif page == "New Auction Analysis":
         for photo in _get_survey_photo_payloads()[:5]:
             available_rab_files.append((photo["bytes"], photo.get("mime_type") or "image/jpeg", photo.get("name") or "survey-photo.jpg"))
         st.caption(f"Berkas visual tersedia untuk RAB: {len(available_rab_files)} (dokumen lelang + maksimal 5 foto survei). Bila foto fasad saja, AI tidak boleh menyimpulkan interior/struktur/MEP rusak.")
-        if st.session_state.get("na_initial_analysis_meta", {}).get("counts", {}).get("boq_items"):
-            st.info("BoQ dari Editor Analisa Awal Terpadu sudah dimuat. Jalankan parsing RAB terpisah hanya untuk menambah scope baru atau menganalisis foto/dokumen tambahan; hindari mengirim ulang isi yang sama ke Gemini.")
+        if unified_boq_present:
+            st.info("BoQ hasil parsing terpadu sudah dimuat ke editor. Parsing Gemini kedua dinonaktifkan agar scope yang sama tidak dihitung dua kali. Tambahkan atau koreksi item langsung pada tabel RAB di bawah; harga satuan tetap dihitung Python.")
         rab_inputs_sufficient = bool(st.session_state.get("na_building") or st.session_state.get("na_land") or available_rab_files or st.session_state.na_rab_condition_description.strip())
-        if st.button("✨ Susun RAB awal dengan Gemini", type="secondary", disabled=not GEMINI_KEY or not rab_inputs_sufficient, key="na_generate_rab"):
+        if st.button("✨ Susun RAB awal dengan Gemini", type="secondary", disabled=not GEMINI_KEY or not rab_inputs_sufficient or unified_boq_present, key="na_generate_rab"):
             context = {
                 "address": st.session_state.get("na_address", ""), "district": st.session_state.get("na_district", ""),
                 "land_area": st.session_state.get("na_land"), "building_area": st.session_state.get("na_building"),
@@ -1783,7 +1805,7 @@ elif page == "New Auction Analysis":
                         with st.expander(f"Lihat {len(rab_estimate.get('user_boq_unpriced_items', []))} item BoQ yang belum memiliki harga satuan"):
                             for unpriced_name in rab_estimate.get("user_boq_unpriced_items", []):
                                 st.write(f"• {unpriced_name}")
-                elif "estimasi volume" in str(st.session_state.get("na_rab_condition_description", "")).lower():
+                elif not unified_boq_present and "estimasi volume" in str(st.session_state.get("na_rab_condition_description", "")).lower():
                     st.error("BoQ belum terbaca. V1.0.16 mendukung tabel Markdown (|) dan tabel tab-separated hasil salin dari Excel/Google Sheets. Periksa header Item Pekerjaan, Estimasi Volume, Satuan serta setiap baris memiliki volume dan satuan.")
                 for category_note in rab_estimate.get("category_warnings", []):
                     st.warning(category_note)
@@ -1801,8 +1823,11 @@ elif page == "New Auction Analysis":
                         st.caption("Sebagian baris tidak mempunyai batas bawah/atas yang memadai; rentang total tidak ditampilkan agar tidak menyesatkan.")
                 else:
                     st.metric("Subtotal item yang sudah memiliki volume dan harga", idr(rab_estimate.get("subtotal_conservative_priced_items", rab_estimate.get("total_conservative_indicative"))))
-                    st.metric("Total allowance RAB", "Masih ada scope perlu ukur/harga")
-                    st.caption(f"Item terisi: {rab_estimate.get('priced_item_count', 0)} dari {rab_estimate.get('in_scope_item_count', 0)} item dalam anggaran. Item tak terukur tidak boleh dianggap nol.")
+                    st.metric("Status total RAB", "Belum lengkap — tidak boleh dianggap Rp0")
+                    if int(rab_estimate.get("in_scope_item_count", 0) or 0) == 0 and int(rab_estimate.get("excluded_items") and len(rab_estimate.get("excluded_items")) or 0) > 0:
+                        st.caption("Belum ada item yang disetujui masuk baseline RAB. Item bersyarat/opsional tetap terlihat, tetapi belum menjadi biaya dasar. Konfirmasikan scope setelah inspeksi.")
+                    else:
+                        st.caption(f"Item terisi: {rab_estimate.get('priced_item_count', 0)} dari {rab_estimate.get('in_scope_item_count', 0)} item dalam anggaran. Item tak terukur tidak boleh dianggap nol.")
                 if rab_estimate.get("visual_findings"):
                     st.markdown("**Temuan yang benar-benar terlihat**")
                     for finding in rab_estimate["visual_findings"]: st.write(f"• {finding}")
@@ -2105,9 +2130,10 @@ elif page == "New Auction Analysis":
         survey_data = {"survey_status": st.session_state.na_survey_status, "occupancy_status": st.session_state.na_survey_status, "survey_date": st.session_state.na_survey_date, "possession_cost": st.session_state.na_possession_cost, "possession_risk_reserve": st.session_state.na_possession_risk_reserve, "possession_months": st.session_state.na_possession_months, "road_width_m": st.session_state.na_road_width, "access": st.session_state.na_access, "physical_condition": st.session_state.na_physical_condition, "structure_verified_safe": bool(st.session_state.get("na_structure_verified_safe", False)), "owner_assessed_structure_safe": bool(st.session_state.get("na_owner_assessed_structure_safe", False)), "building_age_years": st.session_state.get("na_building_age_years"), "structure_assessment_notes": st.session_state.get("na_structure_assessment_notes", ""), "interior_inspected": st.session_state.na_interior_inspected, "fatal_security_threat_confirmed": bool(st.session_state.get("na_fatal_security_threat", False)), "possession_plan_confirmed": bool(st.session_state.get("na_possession_plan_confirmed", False)), "facade_description": st.session_state.na_facade_manual, "survey_notes": st.session_state.na_survey_notes, "location_context": st.session_state.get("na_location_context", ""), "initial_analysis_intake": st.session_state.get("na_initial_analysis_meta", {})}
         legal_data = {"identity_verified": bool(st.session_state.na_legal_verified or st.session_state.get("na_skpt_verified", False)), "skpt_verified": bool(st.session_state.get("na_skpt_verified", False)), "skpt_notes": st.session_state.get("na_skpt_notes", ""), "original_certificate_status": st.session_state.get("na_original_certificate_status", "Belum diverifikasi"), "dispute_detected": st.session_state.na_dispute, "fatal_legal_issue_confirmed": bool(st.session_state.get("na_fatal_legal_confirmed", False)), "tax_rules_verified": st.session_state.na_tax_verified, "tax_region": st.session_state.na_tax_region, "tax_rule_source_url": st.session_state.na_tax_rule_source}
         renovation_items_data = [r for r in st.session_state.get("na_renovation_items_current", []) if str(r.get("work_item") or "").strip()]
+        renovation_rab_summary = summarize_rab_totals(renovation_items_data)
         renovation_item_total = sum(max(0, to_float(r.get("quantity"))) * max(0, to_float(r.get("unit_cost"))) for r in renovation_items_data if rab_item_is_in_scope(r))
         renovation_extra_cost = to_float(st.session_state.na_renovation_extra)
-        costs_data = {"renovation_cost": renovation_item_total + renovation_extra_cost, "unverified_scope_allowance": to_float(st.session_state.get("na_unverified_scope_allowance")), "hidden_condition_reserve_amount": to_float(st.session_state.get("na_hidden_condition_reserve_amount")), "hidden_condition_reserve_pct": to_float(st.session_state.get("na_hidden_condition_reserve_pct", rules.get("hidden_condition_reserve_pct", 7.5))), "renovation_contingency_pct": to_float(st.session_state.get("na_renovation_contingency_pct", rules.get("renovation_contingency_pct", 15))), "renovation_items": renovation_items_data, "renovation_ai_estimate": st.session_state.get("na_rab_estimate"), "renovation_extra_cost": renovation_extra_cost, "renovation_category": st.session_state.get("na_renovation_category", "Auto sesuai kondisi umum"), "rab_condition_description": st.session_state.get("na_rab_condition_description", ""), "renovation_months": st.session_state.na_renovation_months, "selling_months": st.session_state.na_selling_months, "legal_delay_months": st.session_state.na_legal_delay_months, "monthly_holding_cost": st.session_state.na_monthly_holding, "marketing_cost": st.session_state.na_marketing_cost, "other_presale_cost": st.session_state.na_other_presale, "cost_estimates_reviewed": bool(st.session_state.na_costs_reviewed)}
+        costs_data = {"renovation_cost": renovation_item_total + renovation_extra_cost, "unverified_scope_allowance": to_float(st.session_state.get("na_unverified_scope_allowance")), "hidden_condition_reserve_amount": to_float(st.session_state.get("na_hidden_condition_reserve_amount")), "hidden_condition_reserve_pct": to_float(st.session_state.get("na_hidden_condition_reserve_pct", rules.get("hidden_condition_reserve_pct", 7.5))), "renovation_contingency_pct": to_float(st.session_state.get("na_renovation_contingency_pct", rules.get("renovation_contingency_pct", 15))), "renovation_items": renovation_items_data, "renovation_rab_summary": renovation_rab_summary, "renovation_rab_complete": bool(renovation_rab_summary.get("total_conservative_complete")), "renovation_ai_estimate": st.session_state.get("na_rab_estimate"), "renovation_extra_cost": renovation_extra_cost, "renovation_category": st.session_state.get("na_renovation_category", "Auto sesuai kondisi umum"), "rab_condition_description": st.session_state.get("na_rab_condition_description", ""), "renovation_months": st.session_state.na_renovation_months, "selling_months": st.session_state.na_selling_months, "legal_delay_months": st.session_state.na_legal_delay_months, "monthly_holding_cost": st.session_state.na_monthly_holding, "marketing_cost": st.session_state.na_marketing_cost, "other_presale_cost": st.session_state.na_other_presale, "cost_estimates_reviewed": bool(st.session_state.na_costs_reviewed)}
         comp_data = st.session_state.get("na_comparables_current", [])
         cash_profile, cash_events, liquidity = get_cash_data()
         if not cash_profile.get("cash_confirmed", False): liquidity["cash_confirmed"] = False

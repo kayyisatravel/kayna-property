@@ -11,6 +11,7 @@ from copy import deepcopy
 from typing import Any
 
 from .calculator import calculate_project
+from .renovation_engine import rab_item_is_in_scope
 from .utils import to_float
 
 
@@ -171,6 +172,29 @@ def _make_strategy(
     }
 
 
+def _repair_scope_gate(costs: dict[str, Any], survey: dict[str, Any] | None = None) -> str:
+    rows = [r for r in (costs.get("renovation_items") or []) if isinstance(r, dict) and str(r.get("work_item") or "").strip()]
+    in_scope = [r for r in rows if rab_item_is_in_scope(r)]
+    unpriced = [
+        str(r.get("work_item") or r.get("item_code") or "Pekerjaan dalam anggaran")
+        for r in in_scope
+        if to_float(r.get("quantity")) <= 0 or to_float(r.get("unit_cost")) <= 0
+    ]
+    conditional = [r for r in rows if str(r.get("priority") or "").strip().lower() in {"bersyarat", "conditional", "belum dikonfirmasi"}]
+    if unpriced:
+        return "REPAIR ditahan: volume atau harga satuan belum lengkap untuk " + "; ".join(unpriced[:6])
+    if conditional and not in_scope:
+        return "REPAIR ditahan: semua item BoQ masih bersyarat/belum dikonfirmasi; belum ada baseline scope yang disetujui."
+    survey = survey or {}
+    if not rows and "renovasi" in str(survey.get("physical_condition") or "").lower():
+        return "REPAIR ditahan: kondisi objek menunjukkan kebutuhan renovasi, tetapi belum ada BoQ/RAB."
+    if costs.get("renovation_rab_complete") is False and rows:
+        return "REPAIR ditahan: ringkasan BoQ menyatakan RAB belum lengkap."
+    if rows and not in_scope:
+        return "REPAIR ditahan: belum ada baris BoQ yang disetujui sebagai baseline scope."
+    return ""
+
+
 def build_buyer_aware_exit_analysis(
     market: dict[str, Any],
     calculation_inputs: dict[str, Any],
@@ -200,6 +224,28 @@ def build_buyer_aware_exit_analysis(
         base_inputs=calculation_inputs,
         renovation_scope="Menggunakan RAB, allowance, contingency dan cadangan kondisi sesuai input Owner.",
     )
+    repair_gate_reason = _repair_scope_gate(calculation_inputs.get("costs", {}) or {}, calculation_inputs.get("survey", {}) or {})
+    if repair_gate_reason:
+        after_repair = {
+            "strategy_id": "AFTER_REPAIR", "strategy": "Renovasi sesuai RAB (AFTER REPAIR)",
+            "available": False, "status": "RAB_INCOMPLETE", "reason": repair_gate_reason,
+            "scenarios": [], "comparable_count": after_summary.get("comparable_count"),
+            "evidence_status": after_summary.get("status") or "PROVISIONAL",
+        }
+    else:
+        as_is_fast, as_is_base, _ = _scenario_prices(as_is_summary, market.get("as_is_market_detail") or {})
+        _, repair_base, _ = _scenario_prices(after_summary, market)
+        if as_is_base is not None and repair_base is not None and repair_base + 1 < as_is_base:
+            after_repair = {
+                "strategy_id": "AFTER_REPAIR", "strategy": "Renovasi sesuai RAB (AFTER REPAIR)",
+                "available": False, "status": "EXIT_VALUE_HIERARCHY_REVIEW",
+                "reason": (
+                    f"ARV indikatif setelah perbaikan (Rp{repair_base:,.0f}) lebih rendah daripada FMV AS-IS "
+                    f"(Rp{as_is_base:,.0f}). Periksa kembali pool pembanding/kondisi exit dan dasar valuasi; "
+                    "PFMS tidak menghitung profit/MAO REPAIR dari dua basis yang bertentangan."
+                ), "scenarios": [], "comparable_count": after_summary.get("comparable_count"),
+                "evidence_status": after_summary.get("status") or "PROVISIONAL",
+            }
     output = {
         "status": "AVAILABLE" if as_is.get("available") or after_repair.get("available") else "NO_EXIT_DATA",
         "as_is": as_is,

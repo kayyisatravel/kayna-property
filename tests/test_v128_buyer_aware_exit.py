@@ -124,7 +124,8 @@ def test_underwriting_returns_buyer_exit_analysis_and_keeps_location_notes():
         "property": {"auction_limit": 150_000_000, "bid_increment": 1_000_000, "land_area": 90, "building_area": 60},
         "survey": {"physical_condition": "Renovasi ringan", "possession_months": 1, "interior_inspected": True, "location_context": "Dekat sekolah dan pasar; akses sering macet saat jam sibuk."},
         "legal": {"identity_verified": True},
-        "costs": {"renovation_cost": 20_000_000, "renovation_months": 1, "selling_months": 3, "monthly_holding_cost": 1_000_000, "cost_estimates_reviewed": True},
+        "costs": {"renovation_cost": 20_000_000, "renovation_months": 1, "selling_months": 3, "monthly_holding_cost": 1_000_000, "cost_estimates_reviewed": True,
+                   "renovation_items": [{"work_item": "Pengecatan ulang dinding eksterior fasad depan", "priority": "Wajib", "quantity": 40, "unit_cost": 85_000}]},
         "comparables": [
             {"name": "Comp as-is", "price": 370_000_000, "land_area": 90, "building_area": 60, "condition": "Butuh Renovasi", "source_platforms": "Portal", "market_segment": "Secondary / resale"},
             {"name": "Comp repair 1", "price": 450_000_000, "land_area": 90, "building_area": 60, "condition": "Siap Huni", "source_platforms": "Portal", "market_segment": "Secondary / resale"},
@@ -151,9 +152,23 @@ def test_underwriting_returns_buyer_exit_analysis_and_keeps_location_notes():
     assert "bid_reference" in as_is
     assert "monte_carlo_at_auction_limit" in as_is
     assert result["buyer_exit_analysis"]["as_is"]["monte_carlo_at_auction_limit"].get("available") is True
+    assert result["buyer_exit_analysis"]["after_repair"]["available"] is True
     assert result["buyer_exit_analysis"]["after_repair"]["monte_carlo_at_auction_limit"].get("available") is True
     assert result["buyer_exit_analysis"]["after_repair"]["financial_stress_test"].get("available") is True
     assert result["buyer_exit_analysis"]["after_repair"]["bid_reference"].get("max_bid_roi_floor") is not None
+
+    # Numeric zero is not a valid quote: do not compute REPAIR profit/ROI/MAO
+    # from a partial RAB, while preserving the independent AS-IS route.
+    data["costs"]["renovation_items"][0]["unit_cost"] = 0
+    incomplete = run_underwriting(data, liquidity, rules)
+    assert incomplete["mao"]["repair_costs_incomplete"] is True
+    assert incomplete["at_limit"]["net_profit"] is None
+    assert incomplete["at_limit"]["roi_pct"] is None
+    assert incomplete["mao"]["full_cost"] is None
+    assert incomplete["buyer_exit_analysis"]["after_repair"]["status"] == "RAB_INCOMPLETE"
+    assert incomplete["buyer_exit_analysis"]["after_repair"]["scenarios"] == []
+    assert incomplete["buyer_exit_analysis"]["as_is"]["available"] is True
+    assert incomplete["buyer_exit_analysis"]["as_is"]["monte_carlo_at_auction_limit"].get("available") is True
 
 
 def _memo_snapshot():
@@ -224,3 +239,27 @@ def test_gemini_prompt_receives_location_context_and_buyer_exit_scenarios(monkey
     assert "Dekat pasar dan sekolah" in prompt
     assert "buyer_aware_exit_scenarios_python" in prompt
     assert "Jangan menyimpulkan rumah di lokasi pinggiran bernilai tinggi" in prompt
+
+
+def test_repair_is_blocked_when_survey_says_renovation_but_no_boq_exists():
+    calculation = _calculation_inputs()
+    calculation["survey"]["physical_condition"] = "Renovasi ringan"
+    result = build_buyer_aware_exit_analysis(_market(), calculation)
+    assert result["as_is"]["available"] is True
+    assert result["after_repair"]["available"] is False
+    assert result["after_repair"]["status"] == "RAB_INCOMPLETE"
+    assert "belum ada BoQ/RAB" in result["after_repair"]["reason"]
+
+
+def test_repair_is_blocked_when_arv_is_below_fmv_as_is():
+    market = _market()
+    market["fmv_as_is"]["indicative_value"] = 525_000_000
+    market["fmv_as_is"]["value"] = 525_000_000
+    market["arv_after_repair"]["indicative_value"] = 500_000_000
+    market["arv_after_repair"]["value"] = 500_000_000
+    result = build_buyer_aware_exit_analysis(market, _calculation_inputs())
+    assert result["as_is"]["available"] is True
+    assert result["after_repair"]["available"] is False
+    assert result["after_repair"]["status"] == "EXIT_VALUE_HIERARCHY_REVIEW"
+    assert result["after_repair"]["scenarios"] == []
+    assert "lebih rendah daripada FMV AS-IS" in result["after_repair"]["reason"]

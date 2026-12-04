@@ -48,6 +48,7 @@ def _underwriting_data(risks=None):
         "costs": {
             "renovation_cost": 20_000_000, "renovation_months": 1, "selling_months": 3,
             "monthly_holding_cost": 1_000_000, "cost_estimates_reviewed": True,
+            "renovation_items": [{"work_item": "Pengecatan ulang dinding eksterior fasad depan", "priority": "Wajib", "quantity": 20, "unit_cost": 85_000}],
         },
         "comparables": [
             {"name": "Comp as-is", "price": 370_000_000, "land_area": 90, "building_area": 60,

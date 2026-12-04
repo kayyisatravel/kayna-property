@@ -112,9 +112,14 @@ def test_normalization_keeps_unverified_prices_as_asking_and_filters_unknown_url
     payload["comparables"][0]["source_evidence"] = "Pinhome - Jade Sudimoro standar, harga penawaran Rp295 juta."
     source = "Pinhome - Jade Sudimoro standar, harga penawaran Rp295 juta."
     result = parser.normalize_initial_analysis(payload, source, model="test")
-    assert result["comparables"][0]["price_type"] == "Asking aktif"
-    assert result["comparables"][0]["source_url"] == ""
-    assert result["comparables"][0]["source_url_scope"] == "Perlu verifikasi"
+    candidate = result["comparable_candidates"][0]
+    assert result["comparables"] == []
+    assert candidate["price_type"] == "Asking aktif"
+    assert candidate["price"] == 295000000
+    assert candidate["source_url"] == ""
+    assert candidate["source_url_scope"] == "Perlu verifikasi"
+    assert candidate["source_verification_status"] == "PENDING_SOURCE_REVIEW"
+    assert candidate["ai_exclude_from_primary"] is True
     assert any("URL hasil ekstraksi" in x for x in result["validation_warnings"])
 
 
@@ -147,6 +152,8 @@ def test_mapping_prefills_four_steps_but_does_not_confirm_occupancy_legal_or_str
     assert patch["na_owner_fmv_as_is"] == 267500000
     assert patch["na_owner_arv"] == 357500000
     assert len(patch["na_comparables_current"]) == 2
+    assert all(bool(row.get("ai_exclude_from_primary")) for row in patch["na_comparables_current"])
+    assert patch["na_comparable_parse_summary"]["pending_review_count"] == 2
     assert len(patch["na_risk_editor"]) == 3
     assert len(patch["na_renovation_items_current"]) == 2
     assert "Tier 3" in patch["na_location_context"]
@@ -261,7 +268,9 @@ def test_comparable_url_requires_price_platform_and_listing_evidence_together():
     assert result["comparables"][0]["source_url"] == url
     payload["comparables"][0]["source_platforms"] = ["Facebook"]
     result = parser.normalize_initial_analysis(payload, source, model="test")
-    assert result["comparables"][0]["source_url"] == ""
+    assert result["comparables"] == []
+    assert result["comparable_candidates"][0]["source_url"] == ""
+    assert result["comparable_candidates"][0]["ai_exclude_from_primary"] is True
 
 
 def test_comparable_url_is_not_attributed_from_unrelated_url_elsewhere_in_report():
@@ -275,9 +284,12 @@ def test_comparable_url_is_not_attributed_from_unrelated_url_elsewhere_in_report
         "source_platforms": ["Pinhome"], "source_url": url, "source_evidence": evidence,
     }]
     result = parser.normalize_initial_analysis(payload, source, model="test")
-    assert result["comparables"][0]["price"] == 295000000
-    assert result["comparables"][0]["source_url"] == ""
-    assert "URL tidak dipetakan otomatis" in result["comparables"][0]["notes"]
+    assert result["comparables"] == []
+    candidate = result["comparable_candidates"][0]
+    assert candidate["price"] == 295000000
+    assert candidate["source_url"] == ""
+    assert "URL tidak dipetakan otomatis" in candidate["notes"]
+    assert candidate["ai_exclude_from_primary"] is True
 
 
 def test_comparable_url_domain_must_match_the_claimed_platform():
@@ -291,7 +303,9 @@ def test_comparable_url_domain_must_match_the_claimed_platform():
         "source_platforms": ["Pinhome"], "source_url": url, "source_evidence": evidence,
     }]
     result = parser.normalize_initial_analysis(payload, source, model="test")
-    assert result["comparables"][0]["source_url"] == ""
+    assert result["comparables"] == []
+    assert result["comparable_candidates"][0]["source_url"] == ""
+    assert result["comparable_candidates"][0]["source_verification_status"] == "PENDING_SOURCE_REVIEW"
 
 
 def test_pricebook_sets_known_boq_rates_and_keeps_source_basis_detail():
@@ -423,3 +437,82 @@ def test_unified_parser_still_rejects_zero_for_strictly_positive_fields():
     payload["comparables"][0]["building_area"] = 0
     with pytest.raises(Exception, match="lebih besar dari nol"):
         InitialAnalysisExtraction.model_validate(payload)
+
+
+def test_ten_comparable_candidates_are_retained_pending_when_individual_urls_are_not_linked():
+    payload = _payload()
+    payload["comparables"] = [
+        {"name": f"Jade Sudimoro listing {i}", "complex_name": "Jade Sudimoro", "price": 290000000 + i * 1000000,
+         "land_area": 72, "building_area": 40, "condition": "Siap Huni", "price_type": "Asking aktif",
+         "source_platforms": ["Pinhome"], "source_url": f"https://pinhome.id/listing/{i}",
+         "source_evidence": f"Kandidat listing Jade Sudimoro {i}, harga penawaran Rp {290000000 + i * 1000000:,}."}
+        for i in range(1, 11)
+    ]
+    source = "Laporan properti dan daftar listing untuk proses screening."  # no per-row quote/URL binding
+    result = parser.normalize_initial_analysis(payload, source, model="test")
+    assert len(result["comparable_candidates"]) == 10
+    assert len(result["unmapped_comparables"]) == 10
+    assert result["comparables"] == []
+    assert all(row["ai_exclude_from_primary"] for row in result["comparable_candidates"])
+    assert all(row["price"] for row in result["comparable_candidates"])
+
+
+def test_unrecognised_boq_priority_defaults_to_recommended_but_explicit_conditional_stays_conditional():
+    payload = _payload()
+    payload["boq"] = [
+        {"work_item": "Pengecatan ulang dinding eksterior fasad depan", "quantity": 10, "unit": "m²", "priority": "priority utama"},
+        {"work_item": "Pekerjaan rangka atap perlu pemeriksaan", "quantity": 1, "unit": "ls", "priority": "Bersyarat"},
+    ]
+    result = parser.normalize_initial_analysis(payload, "Laporan BoQ untuk rumah.", model="test")
+    assert result["boq"][0]["priority"] == "Disarankan"
+    assert result["boq"][0]["unit_cost"] == 85000
+    assert result["boq"][1]["priority"] == "Bersyarat"
+
+
+def test_twelve_line_boq_keeps_priced_subtotal_and_lists_four_unpriced_items():
+    from core.renovation_engine import summarize_rab_totals
+    payload = _payload()
+    matched = [
+        ("Pengecatan ulang dinding eksterior fasad depan", 38, "m²"),
+        ("Pembersihan dan pengangkutan puing area kerja", 1, "ls"),
+        ("Pengecatan dinding interior rumah", 20, "m²"),
+        ("Penggantian plafon PVC dan rangka hollow", 12, "m²"),
+        ("Pemasangan keramik lantai teras", 8, "m²"),
+        ("Pengecatan pagar besi depan", 6, "m²"),
+        ("Servis sanitair kamar mandi", 1, "ls"),
+        ("Pemeriksaan instalasi listrik titik rumah", 1, "titik"),
+    ]
+    unknown = [
+        ("Perbaikan struktur balok utama sesuai hasil engineer", 1, "ls"),
+        ("Penggantian kusen custom ukuran nonstandar", 2, "set"),
+        ("Pekerjaan waterproofing khusus area tersembunyi", 1, "paket"),
+        ("Pekerjaan custom lainnya sesuai temuan lapangan", 1, "ls"),
+    ]
+    payload["boq"] = [
+        {"work_item": name, "quantity": qty, "unit": unit}
+        for name, qty, unit in matched + unknown
+    ]
+    result = parser.normalize_initial_analysis(payload, "Laporan memuat daftar BoQ untuk renovasi.", model="test")
+    summary = summarize_rab_totals(result["boq"])
+    assert len(result["boq"]) == 12
+    assert summary["priced_item_count"] == 8
+    assert summary["unpriced_item_count"] == 4
+    assert summary["subtotal_conservative_priced_items"] > 0
+    assert summary["total_conservative_complete"] is False
+
+
+def test_inverted_boq_quantity_range_is_cleared_with_warning_without_parser_crash():
+    payload = _payload()
+    payload["boq"] = [{
+        "work_item": "Pengecatan dinding eksterior",
+        "quantity": None,
+        "quantity_low": 12,
+        "quantity_high": 4,
+        "unit": "m²",
+        "priority": "Wajib",
+    }]
+    result = parser.normalize_initial_analysis(payload, "Laporan BoQ dengan rentang volume yang perlu diverifikasi.", model="test")
+    row = result["boq"][0]
+    assert row["quantity_low"] is None
+    assert row["quantity_high"] is None
+    assert "terbalik" in row["notes"].lower()

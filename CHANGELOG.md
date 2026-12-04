@@ -1,3 +1,23 @@
+## [1.0.30.2] - 2026-12-04
+
+### Fixed
+- Comparable extraction now retains every named candidate in the existing Comparable Editor. Only fully evidence-linked candidates enter primary valuation; pending candidates retain their extracted candidate price and review notes but are automatically excluded from the Market Engine.
+- Corrected the pending-comparable warning so it no longer claims those candidates were removed from the editor.
+- Unified Initial Analysis BoQ is now the only source used by Step 4 when present. The legacy second Gemini RAB pass and its misleading parse-failure warning are skipped for the same BoQ.
+- Missing or unrecognized extracted BoQ priorities default to `Disarankan`; explicit conditional/optional/excluded rows retain their declared treatment.
+- Zero/blank quantity and unit rates are treated as unpriced. Subtotals remain visible as partial amounts, but they cannot be treated as complete RAB.
+- Blocked REPAIR profit/ROI, bid MAO, stress test, Monte Carlo and Buyer Exit scenarios when required BoQ scope is incomplete. AS-IS analysis remains independently available.
+- Added a valuation hierarchy guard: ARV below FMV AS-IS requires reconciliation and cannot support REPAIR MAO.
+
+### Compatibility
+- No Google Sheets schema/header migration, new third-party dependency, or `.streamlit/secrets.toml` change.
+- Parser schema version incremented to invalidate cached extraction from the prior comparable/BoQ logic.
+
+### Verification
+- Regression coverage includes retained comparable candidate lists, pending valuation exclusion, default BoQ priority, partial 12-line BoQ totals, zero-price RAB gate, AS-IS continuity and ARV/FMV hierarchy conflict.
+- Final full-suite and package-validation results are recorded in `PFMS_V1.0.30.2_VALIDATION.txt`.
+- Live Gemini/Google Sheets/Streamlit deployment checks remain staging requirements.
+
 ## [1.0.30.1] - 2026-12-04
 
 ### Fixed

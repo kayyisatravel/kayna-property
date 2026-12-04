@@ -82,3 +82,22 @@ def test_partial_required_rab_marks_bid_tiers_provisional_and_keeps_known_costs_
     assert result["bidding"]["provisional"] is True
     assert any("RAB wajib belum lengkap" in x for x in result["bidding"]["provisional_reasons"])
     assert result["decision"]["status"] == "HOLD"
+
+
+def test_owner_valuation_hierarchy_conflict_blocks_repair_mao_without_hiding_as_is():
+    data = {
+        "property": {"auction_limit": 150_000_000, "land_area": 90, "building_area": 60, "property_type": "Rumah 1 lantai"},
+        "survey": {"survey_status": "Sudah Survei", "physical_condition": "Siap Huni", "possession_months": 0},
+        "legal": {},
+        "costs": {"renovation_cost": 0, "renovation_months": 0, "selling_months": 3, "monthly_holding_cost": 1_000_000},
+        "comparables": [], "risk_register": [],
+        "owner_valuation": {"fmv_as_is_estimate": 350_000_000, "arv_estimate": 300_000_000},
+    }
+    liquidity = {"cash_available_for_new_project": 500_000_000, "cash_confirmed": True}
+    result = run_underwriting(data, liquidity, dict(DEFAULT_RULES))
+    assert result["mao"]["exit_value_hierarchy_inconsistent"] is True
+    assert result["mao"]["repair_costs_incomplete"] is True
+    assert result["mao"]["full_cost"] is None
+    assert result["at_limit"]["net_profit"] is None
+    assert result["buyer_exit_analysis"]["as_is"]["available"] is True
+    assert result["buyer_exit_analysis"]["after_repair"]["status"] == "EXIT_VALUE_HIERARCHY_REVIEW"

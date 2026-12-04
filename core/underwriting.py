@@ -66,6 +66,42 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
     current_condition = _subject_condition_bucket(survey.get("physical_condition"), prop.get("property_type"))
     is_land_only = current_condition == "Hitung Tanah" or str(prop.get("property_type") or "").strip().lower() == "tanah kosong"
     exit_condition = "Hitung Tanah" if is_land_only else "Siap Huni"
+
+    # Repair underwriting requires a priced, quantified, Owner-approved scope.
+    # A zero/blank rate is incomplete (not zero cost), and a BoQ containing only
+    # unconfirmed conditional rows cannot support a REPAIR MAO.
+    renovation_rows = [r for r in (costs.get("renovation_items") or []) if isinstance(r, dict) and str(r.get("work_item") or "").strip()]
+    in_scope_renovation_rows = [r for r in renovation_rows if rab_item_is_in_scope(r)]
+    in_scope_rab_unpriced = [
+        str(r.get("work_item") or r.get("item_code") or "Pekerjaan dalam anggaran")
+        for r in in_scope_renovation_rows
+        if to_float(r.get("quantity")) <= 0 or to_float(r.get("unit_cost")) <= 0
+    ]
+    pending_scope_rows = [
+        r for r in renovation_rows
+        if str(r.get("priority") or "").strip().lower() in {"bersyarat", "conditional", "belum dikonfirmasi"}
+    ]
+    no_approved_scope = bool(renovation_rows) and not in_scope_renovation_rows
+    missing_required_scope = not renovation_rows and current_condition == "Butuh Renovasi" and not is_land_only
+    summary_rab_incomplete = costs.get("renovation_rab_complete") is False and bool(renovation_rows)
+    repair_costs_incomplete = bool(
+        in_scope_rab_unpriced or no_approved_scope or missing_required_scope or summary_rab_incomplete
+    )
+    repair_cost_gate_reason = ""
+    if in_scope_rab_unpriced:
+        has_unpriced_mandatory = any(
+            str(row.get("priority") or "").strip().lower() == "wajib"
+            and (to_float(row.get("quantity")) <= 0 or to_float(row.get("unit_cost")) <= 0)
+            for row in in_scope_renovation_rows
+        )
+        label = "RAB wajib belum lengkap" if has_unpriced_mandatory else "RAB belum lengkap"
+        repair_cost_gate_reason = label + "; volume dan harga satuan semua item dalam lingkup wajib memiliki nilai positif: " + "; ".join(in_scope_rab_unpriced[:6])
+    elif no_approved_scope:
+        repair_cost_gate_reason = "Belum ada scope renovasi yang disetujui masuk baseline; seluruh baris BoQ masih bersyarat atau dikecualikan."
+    elif summary_rab_incomplete:
+        repair_cost_gate_reason = "Ringkasan BoQ menyatakan RAB belum lengkap; subtotal parsial tidak boleh dipakai untuk MAO REPAIR."
+    elif missing_required_scope:
+        repair_cost_gate_reason = "Kondisi objek memerlukan renovasi, tetapi belum ada BoQ/RAB yang disusun."
     market_kwargs = (
         to_float(rules.get("negotiation_discount_pct", 10)),
         to_float(rules.get("quick_sale_discount_pct", 5)),
@@ -215,6 +251,19 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
     market = apply_owner_risk_exit_adjustment(
         market, risk_summary.get("exit_price_discount_pct", 0.0)
     )
+    # For the same property, an indicated post-repair value below AS-IS value is
+    # a valuation-basis conflict, not a valid REPAIR return assumption.
+    fmv_as_is_value = to_float((market.get("fmv_as_is") or {}).get("indicative_value") or (market.get("fmv_as_is") or {}).get("value"))
+    arv_after_repair_value = to_float((market.get("arv_after_repair") or {}).get("indicative_value") or (market.get("arv_after_repair") or {}).get("value"))
+    exit_value_hierarchy_inconsistent = bool(fmv_as_is_value > 0 and arv_after_repair_value > 0 and arv_after_repair_value + 1 < fmv_as_is_value)
+    if exit_value_hierarchy_inconsistent:
+        repair_costs_incomplete = True
+        hierarchy_reason = (
+            f"Konflik valuasi: ARV setelah perbaikan Rp{arv_after_repair_value:,.0f} lebih rendah daripada "
+            f"FMV AS-IS Rp{fmv_as_is_value:,.0f}. Rekonsiliasi pool pembanding dan kondisi exit sebelum menghitung MAO REPAIR."
+        )
+        repair_cost_gate_reason = "; ".join(x for x in (repair_cost_gate_reason, hierarchy_reason) if x)
+        market.setdefault("quality_notes", []).append(hierarchy_reason)
     # Recompute price-to-FMV after the explicit risk adjustment so the market
     # diagnostic agrees with the valuation actually used by the bid analysis.
     adjusted_fmv_summary = market.get("fmv_as_is") or {}
@@ -238,12 +287,13 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
     cash_available = to_float(liquidity.get("cash_available_for_new_project"))
     conservative_exit = market.get("conservative_exit")
     base_exit = market.get("base_exit")
-    # Always calculate acquisition/project costs at the auction limit when known,
-    # even if ARV is not yet available. Missing ARV yields null profit/ROI, not a
-    # fabricated zero selling price or a false financial rejection.
-    at_limit = calculate_project(limit, conservative_exit, calculation_inputs) if limit > 0 else {}
+    # Keep acquisition/cash needs visible, but suppress profit/ROI when the
+    # repair scope is incomplete. Otherwise a partial RAB would inflate MAO.
+    underwriting_exit = None if repair_costs_incomplete else conservative_exit
+    underwriting_base_exit = None if repair_costs_incomplete else base_exit
+    at_limit = calculate_project(limit, underwriting_exit, calculation_inputs) if limit > 0 else {}
     tiers = build_bid_tiers(
-        limit, increment, to_float(conservative_exit), to_float(base_exit),
+        limit, increment, to_float(underwriting_exit), to_float(underwriting_base_exit),
         calculation_inputs, None,
         to_float(rules.get("minimum_roi_pct", 20)),
         to_float(rules.get("mid_roi_pct", 30)),
@@ -256,10 +306,10 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         go_minimum_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25)),
     )
     funding = evaluate_funding(to_float(at_limit.get("cash_requirement_including_reserve")), to_float(prop.get("deposit_amount")), liquidity)
-    market_exit_valid = bool(conservative_exit and to_float(conservative_exit) > 0) and (
+    market_exit_valid = (not repair_costs_incomplete) and bool(conservative_exit and to_float(conservative_exit) > 0) and (
         int(to_float(market.get("arv_condition_comparable_count"))) >= 1 or exit_value_source == "owner_estimate"
     )
-    market_exit_strong = (
+    market_exit_strong = (not repair_costs_incomplete) and (
         int(to_float(market.get("arv_condition_comparable_count"))) >= 3
         and to_float(market.get("arv_condition_confidence")) >= 45
     )
@@ -277,12 +327,22 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         "finance": {**liquidity, "cash_confirmed": bool(liquidity.get("cash_confirmed"))},
     }
     decision = evaluate_decision(decision_inputs, market, tiers, at_limit, no_bid_case=no_bid_case)
+    if repair_costs_incomplete and repair_cost_gate_reason:
+        decision.setdefault("conditions", []).append(repair_cost_gate_reason)
+        decision.setdefault("warnings", []).append("Harga pasar dapat dilihat sebagai indikasi, tetapi profit, ROI dan ceiling REPAIR tidak dihitung sampai RAB lengkap.")
+        readiness = decision.setdefault("bid_readiness_issues", [])
+        readiness.append({"category": "COST", "message": repair_cost_gate_reason})
+        decision["bid_readiness"] = "NOT READY — COST"
+        decision["bid_readiness_ready"] = False
+        if decision.get("status") != "DO NOT BID":
+            decision["status"] = decision["investment_status"] = "HOLD"
+            decision["summary"] = "Biaya renovasi belum dapat dipertanggungjawabkan; keputusan perlu ditahan sampai RAB lengkap dan diverifikasi."
     arv_summary = market.get("arv_after_repair") or {}
     if is_land_only:
         # Land-only exits use the condition-matched land valuation, not a house ARV.
         quick_sale_value_for_mao = conservative_exit if market_exit_valid else None
     else:
-        quick_sale_value_for_mao = arv_summary.get("indicative_conservative_value")
+        quick_sale_value_for_mao = arv_summary.get("indicative_conservative_value") if not repair_costs_incomplete else None
     mao_rule_of_thumb = calculate_rule_of_thumb_mao(
         to_float(quick_sale_value_for_mao), calculation_inputs,
         to_float(rules.get("mao_rule_of_thumb_pct", 70.0)),
@@ -298,21 +358,14 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         provisional_reasons.append("confidence pasar masih di bawah rekomendasi kualitas 70/100")
     if not bool(costs.get("cost_estimates_reviewed", False)):
         provisional_reasons.append("estimasi biaya belum dikonfirmasi pengguna")
-    renovation_rows = costs.get("renovation_items", []) or []
-    in_scope_rab_unpriced = [
-        str(r.get("work_item") or r.get("item_code") or "Pekerjaan dalam anggaran")
-        for r in renovation_rows
-        if rab_item_is_in_scope(r)
-        and (r.get("quantity") in (None, "") or to_float(r.get("quantity")) <= 0 or r.get("unit_cost") in (None, ""))
-    ]
     required_rab_unpriced = [
         str(r.get("work_item") or r.get("item_code") or "Pekerjaan wajib")
-        for r in renovation_rows
-        if str(r.get("priority") or "").lower() == "wajib"
-        and (r.get("quantity") in (None, "") or to_float(r.get("quantity")) <= 0 or r.get("unit_cost") in (None, ""))
+        for r in in_scope_renovation_rows
+        if str(r.get("priority") or "").strip().lower() == "wajib"
+        and (to_float(r.get("quantity")) <= 0 or to_float(r.get("unit_cost")) <= 0)
     ]
-    if in_scope_rab_unpriced:
-        provisional_reasons.append("RAB wajib belum lengkap / item anggaran dasar belum lengkap: " + "; ".join(in_scope_rab_unpriced[:4]))
+    if repair_costs_incomplete:
+        provisional_reasons.append(repair_cost_gate_reason or "RAB renovasi belum lengkap; MAO REPAIR dinonaktifkan sampai biaya diverifikasi.")
     if not bool(data.get("risk_reviewed", False)):
         provisional_reasons.append("risk register belum ditinjau pengguna")
     if not bool(legal.get("identity_verified", False)):
@@ -325,6 +378,9 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
     tiers["provisional_reasons"] = provisional_reasons
     tiers["required_rab_unpriced"] = required_rab_unpriced
     tiers["in_scope_rab_unpriced"] = in_scope_rab_unpriced
+    tiers["repair_costs_incomplete"] = repair_costs_incomplete
+    tiers["repair_cost_gate_reason"] = repair_cost_gate_reason
+    tiers["exit_value_hierarchy_inconsistent"] = exit_value_hierarchy_inconsistent
     # Suitability index is a transparent screening index, not probability of profit.
     roi = to_float(at_limit.get("roi_pct"), -100)
     financial_score = max(0, min(100, (roi / max(1, to_float(rules.get("minimum_roi_pct", 25)) * 1.5)) * 100))
@@ -348,12 +404,14 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
     decision["mao_rule_of_thumb"] = mao_rule_of_thumb.get("mao")
     scenario_settings = data.get("scenario_settings", {}) or {}
     feasibility_scenarios = build_feasibility_scenarios(
-        limit, conservative_exit, base_exit, calculation_inputs,
+        limit, None if repair_costs_incomplete else conservative_exit,
+        None if repair_costs_incomplete else base_exit, calculation_inputs,
         stress_holding_months=to_float(scenario_settings.get("stress_holding_months", 12), 12),
         stress_sale_discount_pct=to_float(scenario_settings.get("stress_sale_discount_pct", 10), 10),
         stress_extra_cost=to_float(scenario_settings.get("stress_extra_cost", 0)),
     )
-    financial_stress_test = build_financial_stress_test(
+    financial_stress_test = ( {"available": False, "status": "RAB_INCOMPLETE", "reason": repair_cost_gate_reason, "scenarios": []}
+        if repair_costs_incomplete else build_financial_stress_test(
         limit, conservative_exit, base_exit, calculation_inputs,
         minimum_roi_pct=to_float(rules.get("minimum_roi_pct", 15), 15),
         go_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25), 25),
@@ -363,17 +421,18 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         stress_extra_cost=to_float(scenario_settings.get("stress_extra_cost", 0)),
         extreme_holding_months=to_float(scenario_settings.get("extreme_holding_months", 18), 18),
         extreme_sale_discount_pct=to_float(scenario_settings.get("extreme_sale_discount_pct", 20), 20),
-    )
+    ))
     buyer_exit_analysis = build_buyer_aware_exit_analysis(market, calculation_inputs)
-    probabilistic_analysis = build_probabilistic_underwriting(
+    probabilistic_analysis = ({"available": False, "status": "RAB_INCOMPLETE", "reason": repair_cost_gate_reason}
+        if repair_costs_incomplete else build_probabilistic_underwriting(
         limit, market, calculation_inputs, liquidity, tiers,
         settings=scenario_settings.get("probabilistic", {}) or {},
         minimum_roi_pct=to_float(rules.get("conditional_minimum_roi_pct", 15), 15),
         go_roi_pct=to_float(rules.get("go_minimum_roi_pct", 25), 25),
-    ) if limit > 0 else {"available": False, "status": "NO_BID_PRICE", "reason": "Nilai limit belum tersedia."}
+    )) if limit > 0 else {"available": False, "status": "NO_BID_PRICE", "reason": "Nilai limit belum tersedia."}
     # V1.0.28: give AS-IS its own bid reference, BEP and conditional Monte Carlo.
     # AFTER-REPAIR reuses the established primary underwriting outputs.
-    if buyer_exit_analysis.get("after_repair"):
+    if buyer_exit_analysis.get("after_repair") and not repair_costs_incomplete:
         buyer_exit_analysis["after_repair"]["bid_reference"] = {
             "max_bid_roi_floor": tiers.get("max_bid"),
             "go_bid_roi_floor": tiers.get("go_bid"),
@@ -451,7 +510,10 @@ def run_underwriting(data: dict[str, Any], liquidity: dict[str, Any], rules: dic
         "buyer_exit_analysis": buyer_exit_analysis,
         "mao": {
             "rule_of_thumb": mao_rule_of_thumb,
-            "is_provisional": bool(market.get("valuation_is_provisional") or not costs.get("cost_estimates_reviewed", False)),
+            "is_provisional": bool(market.get("valuation_is_provisional") or not costs.get("cost_estimates_reviewed", False) or repair_costs_incomplete),
+            "repair_costs_incomplete": repair_costs_incomplete,
+            "repair_cost_gate_reason": repair_cost_gate_reason,
+            "exit_value_hierarchy_inconsistent": exit_value_hierarchy_inconsistent,
             "full_cost": mao_full_cost,
             "go_full_cost": mao_go_full_cost,
             "target_roi_bid": mao_target_roi_bid,

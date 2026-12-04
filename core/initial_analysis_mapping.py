@@ -386,13 +386,22 @@ def build_initial_analysis_patch(parsed: dict[str, Any], current_state: dict[str
 
     # Merge editor rows unless Owner explicitly selects replacement.
     existing_comps = _frame_records(state.get("na_comparables_editor")) or _frame_records(state.get("na_comparables_current"))
-    incoming_comps = parsed.get("comparables") or []
+    # Map every extracted candidate to the existing editor. Rows not backed by
+    # a locally linked listing URL remain visible but are flagged for review
+    # and excluded from Market Engine until Owner verifies them.
+    incoming_comps = parsed.get("comparable_candidates") or parsed.get("comparables") or []
     comp_rows = _merge_rows(existing_comps, incoming_comps, "comparable", overwrite)
     if incoming_comps:
         patch["na_comparables_editor"] = normalize_comparable_editor_frame(pd.DataFrame(comp_rows, columns=COMPARABLE_EDITOR_COLUMNS))
         patch["na_comparables_current"] = comp_rows
         patch["na_comparable_parse_notes"] = list(parsed.get("general_notes") or [])
-        patch["na_comparable_parse_summary"] = {"count": len(incoming_comps), "captured_at": date.today().isoformat(), "source": "Unified Initial Analysis V1.0.30"}
+        patch["na_comparable_parse_summary"] = {
+            "count": len(incoming_comps),
+            "validated_count": len(parsed.get("comparables") or []),
+            "pending_review_count": len(parsed.get("unmapped_comparables") or []),
+            "captured_at": date.today().isoformat(),
+            "source": "Unified Initial Analysis V1.0.30.2",
+        }
 
     existing_risks = _frame_records(state.get("na_risk_editor"))
     incoming_risks = parsed.get("risks") or []
@@ -421,7 +430,8 @@ def build_initial_analysis_patch(parsed: dict[str, Any], current_state: dict[str
             "editor_rows": boq_frame.to_dict(orient="records"),
             "assumptions": ["Harga satuan berasal dari Pricebook Python bila ada; Gemini tidak mengisi harga satuan.", "Item yang tidak tercakup Pricebook tetap tidak dihargai sampai ada quotation atau override manual."],
             "items_to_inspect": [str(r.get("work_item")) for r in boq_rows if not r.get("unit_cost") or not r.get("quantity")],
-            "overall_note": "Draft BoQ hasil ekstraksi laporan awal. Volume dan scope wajib ditinjau; bukan pengukuran kontraktor.",
+            "source": "Unified Initial Analysis BoQ; satu sumber data untuk editor dan underwriting.",
+            "overall_note": "Draft BoQ hasil ekstraksi laporan awal. Volume dan scope wajib ditinjau; bukan pengukuran kontraktor. Item tanpa label prioritas eksplisit diberi default Disarankan agar tidak hilang dari baseline biaya.",
             "pricing_basis_disclosure": "Harga satuan merupakan katalog screening PFMS berversi, bukan quotation kontraktor atau HSPK resmi.",
             "estimation_basis": "Hasil ekstraksi laporan Owner/analis dengan normalisasi Python dan Pricebook regional. Semua baris tetap draft sampai ditinjau.",
         }

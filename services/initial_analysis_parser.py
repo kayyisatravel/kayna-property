@@ -17,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from services.gemini_parser import _client_call, _classify_source_url_scope, _standard_optional_date
 from core.renovation_pricing import apply_regional_screening_rates
 
-PARSER_SCHEMA_VERSION = "INITIAL_ANALYSIS_V1.0.30.1"
+PARSER_SCHEMA_VERSION = "INITIAL_ANALYSIS_V1.0.30.2"
 
 
 def initial_analysis_cache_key(report_text: str, model: str) -> str:
@@ -649,9 +649,8 @@ def _platform_domain_matches(platforms: list[str], url: str) -> bool:
 
 def _normalise_comparable(raw: dict[str, Any], idx: int, source: str, allowed_urls: set[str]) -> dict[str, Any]:
     name = _normalise_text(raw.get("name"))
-    url = _normalise_text(raw.get("source_url"))
-    if url not in allowed_urls:
-        url = ""
+    raw_url = _normalise_text(raw.get("source_url"))
+    url = raw_url if raw_url in allowed_urls else ""
     source_evidence = _normalise_text(raw.get("source_evidence"))
     evidence_supported = _quote_supported(source_evidence, source) if source_evidence else False
     comparable_value_supported = _quote_contains_price(source_evidence, raw.get("price"))
@@ -673,9 +672,11 @@ def _normalise_comparable(raw: dict[str, Any], idx: int, source: str, allowed_ur
     platform_or_domain_match = linked_platform if platforms_list else linked_domain
     url_near_evidence = _url_is_locally_linked(url, source_evidence, source) if url else False
     platform_matches_host = _platform_domain_matches(platforms_list, url) if url and platforms_list else linked_domain
-    if url and not (evidence_supported and comparable_value_supported and linked_label and platform_or_domain_match and platform_matches_host and url_near_evidence):
+    url_verified = bool(url and evidence_supported and comparable_value_supported and linked_label and platform_or_domain_match and platform_matches_host and url_near_evidence)
+    if not url_verified:
         # A URL appearing elsewhere in a long report is not automatically the
-        # source of this specific comparable row. Require a quote with price-level evidence.
+        # source of this specific comparable row. Keep the candidate for review,
+        # but never attribute an unlinked URL to this listing.
         url = ""
     lt_low, lt_high = raw.get("land_area_low"), raw.get("land_area_high")
     lb_low, lb_high = raw.get("building_area_low"), raw.get("building_area_high")
@@ -714,8 +715,21 @@ def _normalise_comparable(raw: dict[str, Any], idx: int, source: str, allowed_ur
     price = _money_positive(raw.get("price"))
     price_supported = bool(evidence_supported and price and _quote_contains_price(source_evidence, price))
     if price and not price_supported:
-        notes.append("Harga tidak diterapkan otomatis karena kutipan sumber belum membuktikan nominal untuk listing ini.")
-        price = None
+        notes.append("Harga dipertahankan sebagai kandidat dari hasil ekstraksi, tetapi kutipan sumber belum membuktikan nominal untuk listing ini; jangan gunakan untuk valuasi.")
+    if raw_url and not url_verified:
+        notes.append("URL kandidat belum dapat diatribusikan ke baris listing ini secara meyakinkan; verifikasi manual diperlukan.")
+    verification_status = (
+        "EXCLUDED_BY_SOURCE" if bool(raw.get("explicitly_excluded"))
+        else "VALIDATED" if evidence_supported and price_supported and linked_label and url_verified
+        else "PENDING_SOURCE_REVIEW"
+    )
+    pending_reason_parts = []
+    if not evidence_supported: pending_reason_parts.append("kutipan sumber belum cocok")
+    if not price_supported: pending_reason_parts.append("harga belum terbukti oleh kutipan")
+    if not linked_label: pending_reason_parts.append("nama/kompleks belum tertaut ke kutipan")
+    if not url_verified: pending_reason_parts.append("URL listing individual belum tertaut dan tervalidasi")
+    if verification_status == "PENDING_SOURCE_REVIEW":
+        notes.append("STATUS PENDING — " + "; ".join(pending_reason_parts) + ". Kandidat disimpan, tetapi otomatis dikecualikan dari valuasi sampai Owner memverifikasi sumber.")
     return {
         "name": name,
         "address": _normalise_text(raw.get("address")) or name,
@@ -726,6 +740,8 @@ def _normalise_comparable(raw: dict[str, Any], idx: int, source: str, allowed_ur
         "seller_type": _normalise_text(raw.get("seller_type")) if raw.get("seller_type") in {"", "Pemilik", "Agen", "Developer", "Tidak diketahui"} else "Tidak diketahui",
         "price": price,
         "price_evidence_supported": price_supported,
+        "source_verification_status": verification_status,
+        "source_evidence_supported": bool(evidence_supported),
         "range_conflicts": range_conflicts,
         "njop": _money_positive(raw.get("njop")),
         "land_area": float(lt) if lt is not None else None,
@@ -744,14 +760,14 @@ def _normalise_comparable(raw: dict[str, Any], idx: int, source: str, allowed_ur
         "source_platforms": platforms,
         "source_evidence": source_evidence,
         "source_url": url,
-        "source_url_scope": _classify_source_url_scope(url) if url else "Perlu verifikasi",
+        "source_url_scope": _classify_source_url_scope(url) if url and url_verified else "Perlu verifikasi",
         "listing_date": normalized_listing_date,
         "date_found": date.today().isoformat(),
         "date_found_basis": "Tanggal diproses PFMS; bukan tanggal publikasi listing.",
         "notes": " | ".join(x for x in notes if x),
         "adjustment_pct": 0.0,
         "ai_adjustment_rationale": "",
-        "ai_exclude_from_primary": bool(raw.get("explicitly_excluded")),
+        "ai_exclude_from_primary": bool(raw.get("explicitly_excluded")) or verification_status != "VALIDATED",
     }
 
 
@@ -773,16 +789,29 @@ def _normalise_boq(raw: dict[str, Any], index: int) -> dict[str, Any]:
         high = None
     unit = _normalise_text(raw.get("unit"))
     work = _normalise_text(raw.get("work_item"))
+    notes = _normalise_text(raw.get("notes"))
     if low is not None and high is not None and low > high:
         notes = (notes + f" Rentang kuantitas terbalik ({low:g} > {high:g}); rentang dikosongkan, verifikasi manual.").strip()
         low = high = None
     quantity_basis = _normalise_text(raw.get("quantity_basis"))
-    notes = _normalise_text(raw.get("notes"))
     source_basis = _normalise_text(raw.get("evidence_basis"))
     if source_basis:
         notes = (notes + " Basis bukti dari laporan: " + source_basis).strip()
     if low is not None or high is not None:
         notes = (notes + f" Rentang kuantitas sumber: {low if low is not None else '—'}–{high if high is not None else '—'} {unit}; tinjau sebelum biaya final.").strip()
+    raw_priority = _normalise_text(raw.get("priority")).lower()
+    priority_aliases = {
+        "wajib": "Wajib", "mandatory": "Wajib", "required": "Wajib",
+        "disarankan": "Disarankan", "recommended": "Disarankan",
+        "bersyarat": "Bersyarat", "conditional": "Bersyarat", "belum dikonfirmasi": "Bersyarat",
+        "opsional": "Opsional", "optional": "Opsional",
+        "tidak diperlukan setelah ditinjau": "Tidak diperlukan setelah ditinjau",
+        "tidak diperlukan": "Tidak diperlukan setelah ditinjau", "excluded": "Tidak diperlukan setelah ditinjau",
+    }
+    # A specifically listed, scoped BoQ item is budgeted as a recommendation
+    # unless the source explicitly labels it conditional/optional/excluded.
+    # Missing or unrecognised AI labels must never silently remove all costs.
+    priority = priority_aliases.get(raw_priority, "Disarankan")
     return {
         "item_code": f"INITIAL_BOQ_{index:03d}",
         "subcategory": _normalise_text(raw.get("subcategory")) or "BoQ Laporan Awal",
@@ -796,7 +825,7 @@ def _normalise_boq(raw: dict[str, Any], index: int) -> dict[str, Any]:
         "unit_cost": None,
         "unit_cost_high": None,
         "price_source": "Menunggu Pricebook / quotation",
-        "priority": _normalise_text(raw.get("priority")) if raw.get("priority") in {"Wajib", "Disarankan", "Bersyarat", "Opsional", "Tidak diperlukan setelah ditinjau"} else "Bersyarat",
+        "priority": priority,
         "evidence_basis": (
             "Fakta visual" if any(x in source_basis.lower() for x in ("foto", "visual", "terlihat"))
             else ("Asumsi kuantitas" if any(x in source_basis.lower() for x in ("estimasi", "asumsi", "perkiraan", "estimasi volume"))
@@ -867,15 +896,24 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
             evidence_warnings.append(f"Evidence {item.get('field_path') or ''} tidak dapat dicocokkan dengan teks input; perlu ditinjau.")
 
     comp_rows = []
+    comparable_candidates = []
     unmapped_comparables = []
     for i, raw in enumerate(data.get("comparables") or [], start=1):
         row = _normalise_comparable(raw, i, source_text, allowed_urls)
         if row.get("range_conflicts"):
             conflicts.append(f"Pembanding {row.get('name')}: " + "; ".join(row["range_conflicts"]))
-        if row.get("name") and row.get("price"):
+        if not row.get("name"):
+            continue
+        comparable_candidates.append(row)
+        if row.get("source_verification_status") == "VALIDATED" and row.get("price"):
             comp_rows.append(row)
-        elif row.get("name"):
-            unmapped_comparables.append({"name": row.get("name"), "price_candidate": _money_positive(raw.get("price")), "reason": "Nominal harga belum memiliki kutipan sumber yang cocok untuk baris listing ini.", "source_evidence": row.get("source_evidence"), "source_url_candidate": _normalise_text(raw.get("source_url"))})
+        else:
+            unmapped_comparables.append({
+                **row,
+                "price_candidate": row.get("price"),
+                "reason": row.get("notes") or "Sumber pembanding perlu diverifikasi Owner sebelum dipakai untuk valuasi.",
+                "source_url_candidate": _normalise_text(raw.get("source_url")),
+            })
 
     risk_rows = []
     for raw in data.get("risks") or []:
@@ -901,7 +939,9 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
             evidence_warnings.append(f"Jarak/waktu fasilitas {facility.get('name')} tidak memiliki kutipan angka yang cocok dengan input; angka kandidat ditahan dari field aksesibilitas untuk verifikasi manual.")
     risks = list(data.get("risks") or [])
     if unmapped_comparables:
-        evidence_warnings.append(f"{len(unmapped_comparables)} baris pembanding ditahan dari editor karena harga tidak memiliki kutipan sumber yang dapat dicocokkan. Tinjau daftar pembanding yang belum terpetakan.")
+        evidence_warnings.append(
+            f"{len(unmapped_comparables)} kandidat pembanding tetap dimasukkan ke Editor dengan status PENDING dan dikecualikan dari valuasi primer sampai kutipan harga serta URL listing individual diverifikasi Owner."
+        )
 
     # Guard against unsupported source URLs: only URLs literally present in the
     # submitted report can reach the Comparable Editor.
@@ -917,6 +957,7 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
         "location": {**location, "facilities": facilities},
         "risks": risk_rows,
         "comparables": comp_rows,
+        "comparable_candidates": comparable_candidates,
         "boq": boq_rows,
         "buyer_demand": data.get("buyer_demand").model_dump() if hasattr(data.get("buyer_demand"), "model_dump") else (data.get("buyer_demand") or {}),
         "unmapped_comparables": unmapped_comparables,
@@ -931,8 +972,10 @@ def normalize_initial_analysis(data: dict[str, Any], source_text: str, *, model:
         "usage": usage or {},
         "counts": {
             "comparables": len(comp_rows),
+            "comparables_candidates": len(comparable_candidates),
+            "comparables_pending_review": len(unmapped_comparables),
             "comparables_unmapped": len(unmapped_comparables),
-            "comparables_excluded": sum(1 for x in comp_rows if x.get("ai_exclude_from_primary")),
+            "comparables_excluded": sum(1 for x in comparable_candidates if x.get("ai_exclude_from_primary")),
             "risks": len(risk_rows),
             "facilities": len(facilities),
             "boq_items": len(boq_rows),
