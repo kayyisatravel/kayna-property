@@ -245,7 +245,7 @@ def _client_call(api_key: str, model: str, prompt: str, file_bytes: bytes | None
                 raise RuntimeError("Gemini mengembalikan respons kosong.")
             text = str(text)
             if return_metadata:
-                return {"text": text, "finish_reason": str(finish_reason), "prompt_tokens": prompt_tokens, "output_tokens": output_tokens}
+                return {"text": text, "finish_reason": str(finish_reason), "prompt_tokens": prompt_tokens, "output_tokens": output_tokens, "attempts": attempt + 1}
             if "MAX_TOKENS" in str(finish_reason).upper():
                 raise RuntimeError(f"Gemini menghentikan respons pada MAX_TOKENS ({output_tokens or 'jumlah token tidak tersedia'} token output). JSON mungkin terpotong; bagi narasi menjadi kelompok lebih kecil.")
             return text

@@ -1,12 +1,12 @@
 # KAYNA PROPERTY MANAGEMENT SYSTEM
 
-**Current release: V1.0.29**
+**Current release: V1.0.30**
 
-V1.0.29 integrates Owner location notes and the Risk Register into underwriting. Existing location notes are parsed into reviewable risk, area-character, facility-proximity, buyer-signal and infrastructure evidence. Explicit, basis-backed Risk Register impacts flow into AS-IS/AFTER-REPAIR exit values, holding cost, cash requirement, stress tests, Monte Carlo duration assumptions and maximum bid. Python remains the numeric source of truth; Gemini interprets the structured evidence; the Owner retains final decision authority.
+V1.0.30 adds a unified initial-analysis intake: Owner pastes one complete research/underwriting narrative, Gemini extracts structured data for existing Steps 1–4 in one logical request, and Python validates evidence, normalizes units, protects unverified claims, applies deterministic Pricebook rates, and prepares a reviewable draft. Cache keys include the parser schema and model; recent session results and the existing DOCUMENTS extraction store prevent redundant calls. Owner approval remains required before applying parsed data.
 
-# PFMS V1.0.29 — Location Intelligence & Risk-Adjusted Underwriting
+# PFMS V1.0.30 — Unified Initial Analysis Intake & Intelligent Field Mapping
 
-V1.0.29 is an integration release on top of V1.0.28 Buyer-Aware Exit Intelligence. It reuses the existing four-step workflow, coordinates, comparable editor, survey notes/photos and one optional location/facilities note. It does not create a new location form or migrate Google Sheets headers.
+V1.0.30 builds on V1.0.29 Location Intelligence & Risk-Adjusted Underwriting. It adds one narrative editor that maps auction/property identity, survey/location/risk, market comparables, Buyer Demand and BoQ into the existing four-step workflow. Existing editors remain available for review and correction. The parser does not confirm legal status, occupancy, structure safety, route distances, verified transactions or financial risk adjustments without matching source evidence. It does not migrate Google Sheets headers or overwrite `.streamlit/secrets.toml`.
 
 PFMS menyusun studi kelayakan properti lelang dengan tiga peran: Python menghitung biaya/ROI/MAO/skenario secara deterministik; Gemini Flash bertindak sebagai Analis Senior yang menafsirkan trade-off, risiko, blind spot dan opsi; Owner tetap mengambil keputusan final. Status referensi model, Bid Readiness, dan keputusan Owner ditampilkan terpisah.
 
@@ -381,6 +381,18 @@ V1.0.25.2.1 memperbaiki kompatibilitas tipe data seluruh editor Risiko, Pembandi
 - Add potential duplicate comparable detection that flags for Owner review without auto-deleting listings.
 - Defer Bayesian posterior, Kalman trend, conformal prediction and survival analysis until Kayna has structured local outcome/time-series data. See `docs/PROBABILISTIC_UNDERWRITING_AND_MODEL_GOVERNANCE_V1.0.27.md`.
 
+
+## V1.0.30 — Unified Initial Analysis Intake & Intelligent Field Mapping
+
+- Add one long-form Initial Analysis Editor in the Auction Analysis workflow. A single structured Gemini extraction maps available data into the existing Step 1–4 property, survey/location/risk, comparable, and renovation editors.
+- Add strict Pydantic structured output and Python evidence normalization. Currency, dates, ranges, distance units, time units, comparable asking prices, source URLs, numeric Risk Register effects and renovation quantities are checked against the submitted source before they can populate decision-driving fields.
+- Add explicit buyer-demand extraction (personas, motivations, key selling points, positioning, affordability notes and buyer objections) into the existing location/intelligence context.
+- Keep analyst AS-IS/AFTER-REPAIR ranges as Owner reference guidance; they are not substituted for Python FMV/ARV outputs. Existing auction notice parsing remains available as a separate official-document cross-check.
+- Add preview, validation warnings, conflicts, unmapped comparable review and two apply modes: fill blanks/merge or replace related draft fields. Existing manual editors remain authoritative after Owner review.
+- Apply deterministic Python regional Pricebook rates to recognized BoQ rows; unknown work items remain unpriced until Owner quotation/manual pricing. Gemini does not set unit costs.
+- Add cache keys based on report text hash, parser schema version and model. Store structured extraction cache in the existing DOCUMENTS tab using its existing extraction_json field; raw report text is not persisted by this feature. Show actual attempt/token metadata returned by the API when available.
+- Cache/review metadata is retained in the existing property/analysis payload. No Google Sheets tab/header/schema migration, no new Python dependency, and no changes to `.streamlit/secrets.toml`.
+- Regression suite: 350 passed (see release validation file for final run). Live Streamlit, Google Sheets and Gemini API deployment were not tested in this local runtime.
 
 ## V1.0.29 — Location Intelligence & Risk-Adjusted Underwriting
 

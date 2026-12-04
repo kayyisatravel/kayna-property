@@ -148,6 +148,7 @@ def form_state_from_input_data(data: dict[str, Any] | None, latest_analysis: dic
         "na_facade_manual": _pick(survey, keys=("facade_description", "facade_manual", "facade_ai_description"), default=""),
         "na_survey_notes": _pick(survey, keys=("survey_notes", "catatan_survei"), default=""),
         "na_location_context": _pick(survey, keys=("location_context", "facilities_environment_notes", "catatan_lokasi_fasilitas"), default=""),
+        "na_initial_analysis_meta": _pick(survey, keys=("initial_analysis_intake",), default={}),
         "na_fatal_security_threat": bool(_pick(survey, keys=("fatal_security_threat_confirmed",), default=False)),
         "na_possession_plan_confirmed": bool(_pick(survey, keys=("possession_plan_confirmed",), default=False)),
         # Renovation / time / holding

@@ -1,0 +1,28 @@
+PFMS V1.0.30 BUILD VALIDATION
+
+Build base: V1.0.29 source archive
+Release: V1.0.30 Unified Initial Analysis Intake & Intelligent Field Mapping
+Build date: 2026-12-04
+
+Automated checks:
+- Dedicated V1.0.30 parser/mapping tests: 22 passed.
+- Full regression suite: 350 passed.
+- Python compileall for app.py, config.py, core, reports, services, storage and tests: passed.
+- InitialAnalysisExtraction Pydantic JSON schema generation: passed (16,606 characters).
+- Patch source file list compared against V1.0.29 baseline; manifest contains SHA-256 for every changed/new code and documentation file.
+- Google Sheets schema: unchanged; existing DOCUMENTS.extraction_json/document_hash and property payload reused.
+- No new third-party Python dependency.
+- Raw report narrative is not persisted by the unified intake feature; parsed structured fields, hash and field-level evidence are retained.
+
+Package checks:
+- Patch archive ZIP integrity: verified after creation.
+- Full source archive ZIP integrity: verified after creation.
+- Secret/cache exclusion scan: passed; no .streamlit/secrets.toml, .env, __pycache__, .pyc, or .pytest_cache files in archives.
+
+Not tested in this local runtime:
+- Live Streamlit rendering (Streamlit package is not installed in the build environment).
+- Google Sheets production credentials and write/read permissions.
+- Live Gemini API request, actual account rate limit and token usage.
+
+Deployment requirement:
+Perform staging smoke tests using the supplied Jade Sudimoro report before relying on the feature for live bidding decisions. A parser test with a mocked Gemini response validates Python normalization/mapping, not the availability or behavior of the production Gemini endpoint.

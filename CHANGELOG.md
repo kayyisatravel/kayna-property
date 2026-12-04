@@ -1,3 +1,29 @@
+## [1.0.30] - 2026-12-04
+
+### Added
+- Unified Initial Analysis Editor: one long-form report can be parsed into structured draft data for existing PFMS Steps 1–4 (property/auction details, survey/location/risk, market comparables, Buyer Demand and BoQ).
+- Evidence-aware extraction metadata, conflict detection, unverified/missing field review, unmapped comparable queue and Owner-controlled apply/replace workflow.
+- Buyer Demand extraction for primary personas, buying motivations, key selling points, positioning, affordability notes and buyer objections.
+- Cache keyed by normalized report hash, parser schema version and Gemini model; recent session cache and permanent structured extraction cache use the existing DOCUMENTS sheet fields.
+
+### Changed
+- Enforce evidence checks for comparable price and URL attribution, platform/domain compatibility, and proximity of source URL to its corresponding listing evidence.
+- Keep facility distance and duration tied to their own units and matching source quote; neither is labeled independently route-verified.
+- Hold comparable prices without matching row-level evidence for manual review; keep asking prices separate from verified transactions.
+- Only retain numeric Risk Register scores, exit discounts, cost reserves and holding delays when the source quote explicitly supports those values and labels.
+- Populate known BoQ quantities from the report and recognized Python Pricebook rates; do not accept Gemini-generated unit prices.
+- Retain analyst valuation ranges as editable Owner guidance and never substitute them for final Python FMV/ARV. Keep occupancy, legal verification and structural safety confirmations manual.
+
+### Compatibility
+- Existing four-step workflow and manual editors remain available. Existing official auction document parser remains as a separate evidence cross-check.
+- No Google Sheets tab/header/schema migration; structured parser metadata uses existing property payload and DOCUMENTS.extraction_json storage. Raw narrative text is not persisted by this new intake feature.
+- No new third-party Python dependency. `.streamlit/secrets.toml` is not included or overwritten.
+
+### Verification
+- Dedicated V1.0.30 integration tests and full regression results are recorded in `PFMS_V1.0.30_VALIDATION.txt`.
+- Python compilation, ZIP integrity and secret/cache exclusion checks are required before release.
+- Live Streamlit, Google Sheets and Gemini API deployment tests are not performed in the local build environment; staging smoke test is required.
+
 ## [1.0.29] - 2026-12-02
 
 ### Added

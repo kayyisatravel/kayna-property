@@ -39,6 +39,8 @@ from core.calculator import calculate_project
 from core.feasibility import build_feasibility_scenarios
 from services.gemini_parser import extract_auction_document, parse_comparable_narrative, review_investment, review_portfolio, estimate_renovation_rab, assess_market_with_ai, build_ai_feasibility_brief, file_sha256
 from services.comparable_importer import parse_comparable_paste
+from services.initial_analysis_parser import parse_initial_analysis_report, PARSER_SCHEMA_VERSION, initial_analysis_cache_key
+from core.initial_analysis_mapping import build_initial_analysis_patch, apply_initial_analysis_patch
 from storage.gsheets_db import GoogleSheetsDB, SCHEMA
 from storage.drive_storage import upload_file_to_drive
 from core.renovation_pricing import PRICE_CATALOG_VERSION, PRICE_CATALOG_BASIS, PRICE_CATALOG_REFERENCES, PRICE_CATALOG_ANCHORS
@@ -833,6 +835,8 @@ elif page == "New Auction Analysis":
         if pid:
             st.session_state["_na_persisted_form_state"] = {}
             st.session_state["na_analysis_step"] = 1
+            for intake_key in ("na_initial_analysis_raw", "na_initial_analysis_parsed", "na_initial_analysis_cache_key", "na_initial_analysis_cache_hit", "na_initial_analysis_apply_warnings"):
+                st.session_state.pop(intake_key, None)
             row = next(x for x in existing_props if x.get("property_id") == pid)
             payload = record_payload(row)
             latest_saved = payload.get("latest_analysis") or {}
@@ -879,6 +883,197 @@ elif page == "New Auction Analysis":
             st.rerun()
 
     _restore_analysis_form_state()
+
+    # Unified first-pass intake: one narrative report is parsed into the existing
+    # Step 1-4 editors. This is a draft staging layer; Owner must review/apply it.
+    with st.expander("⚡ Editor Analisa Awal Terpadu — isi Langkah 1–4 otomatis", expanded=bool(st.session_state.get("na_initial_analysis_parsed"))):
+        st.caption(
+            "Tempel satu laporan riset awal yang memuat identitas lelang, lokasi/fasilitas, pembanding, risiko, kondisi bangunan, dan BoQ. "
+            "Gemini mengekstrak sekali ke struktur Langkah 1–4; Python memvalidasi dan memasukkan harga satuan dari Pricebook bila tersedia. "
+            "Data tidak diterapkan otomatis sebelum Anda meninjau hasilnya."
+        )
+        st.text_area(
+            "Laporan analisa awal objek (narasi lengkap)",
+            key="na_initial_analysis_raw",
+            height=300,
+            placeholder=(
+                "Tempel laporan lengkap di sini: identitas dan data lelang; klasifikasi kawasan; akses dan fasilitas; "
+                "pembanding harga; risiko lingkungan/penguasaan/legal; buyer persona; temuan fasad/interior; dan tabel BoQ."
+            ),
+        )
+        intake_col1, intake_col2 = st.columns([1, 2])
+        with intake_col1:
+            parse_initial_clicked = st.button(
+                "🧠 Parse laporan → Langkah 1–4",
+                type="primary",
+                disabled=not bool(GEMINI_KEY) or len(str(st.session_state.get("na_initial_analysis_raw") or "").strip()) < 150,
+                use_container_width=True,
+                key="na_parse_initial_analysis",
+            )
+        with intake_col2:
+            st.caption("Target: 1 permintaan Gemini untuk seluruh laporan. Input identik + model + versi schema menggunakan cache dan tidak diparse ulang.")
+        if not GEMINI_KEY:
+            st.info("GEMINI_API_KEY belum tersedia. Editor manual Langkah 1–4 tetap dapat digunakan.")
+        if parse_initial_clicked:
+            report_text = str(st.session_state.get("na_initial_analysis_raw") or "").strip()
+            cache_key = initial_analysis_cache_key(report_text, GEMINI_MODEL)
+            parse_cache = st.session_state.setdefault("na_initial_analysis_parse_cache", {})
+            expected_note = f"PFMS_INITIAL_ANALYSIS::{PARSER_SCHEMA_VERSION}::{GEMINI_MODEL}"
+            parsed_result = parse_cache.get(cache_key)
+            cache_hit_this_run = parsed_result is not None
+            if parsed_result is None:
+                try:
+                    cached_document = next((
+                        d for d in read_table("DOCUMENTS")
+                        if str(d.get("document_hash") or "") == cache_key
+                        and str(d.get("notes") or "") == expected_note
+                        and d.get("extraction_json")
+                    ), None)
+                    cached_result = parse_json(cached_document.get("extraction_json"), {}) if cached_document else {}
+                    if cached_result.get("schema_version") == PARSER_SCHEMA_VERSION:
+                        parsed_result = cached_result
+                        cache_hit_this_run = True
+                        st.info("Laporan identik ditemukan di cache dokumen PFMS. Gemini tidak dipanggil ulang.")
+                except Exception:
+                    # A temporary Sheets/cache read issue must not block a user-initiated parse.
+                    parsed_result = None
+            if parsed_result is None:
+                try:
+                    with st.spinner("Gemini mengekstrak identitas, lokasi, risiko, pembanding, dan BoQ dalam satu permintaan terstruktur..."):
+                        parsed_result = parse_initial_analysis_report(GEMINI_KEY, report_text, GEMINI_MODEL)
+                    cache_hit_this_run = False
+                    try:
+                        existing_cache = next((d for d in read_table("DOCUMENTS") if str(d.get("document_hash") or "") == cache_key and str(d.get("notes") or "") == expected_note), None)
+                        if not existing_cache:
+                            append_record("DOCUMENTS", {
+                                "document_id": f"IA-{cache_key[:16]}",
+                                "property_id": str(st.session_state.get("loaded_property_id") or ""),
+                                "file_name": "Initial analysis narrative.txt",
+                                "mime_type": "text/plain",
+                                "source_url": "",
+                                "document_hash": cache_key,
+                                "uploaded_at": iso_now(),
+                                "notes": expected_note,
+                                "extraction_json": safe_json(parsed_result),
+                            })
+                    except Exception as cache_exc:
+                        st.warning(f"Parsing selesai, tetapi cache permanen tidak dapat disimpan: {cache_exc}. Hasil tetap tersedia dalam sesi ini.")
+                except Exception as exc:
+                    st.error(f"Parsing laporan awal gagal. Tidak ada data yang diterapkan: {exc}")
+                    parsed_result = None
+            if parsed_result is not None:
+                parse_cache[cache_key] = parsed_result
+                # Bound session cache growth while retaining recent parsed reports.
+                while len(parse_cache) > 10:
+                    oldest_key = next(iter(parse_cache))
+                    if oldest_key == cache_key and len(parse_cache) > 1:
+                        oldest_key = next(key for key in parse_cache if key != cache_key)
+                    parse_cache.pop(oldest_key, None)
+                st.session_state.na_initial_analysis_parsed = parsed_result
+                st.session_state.na_initial_analysis_cache_key = cache_key
+                st.session_state.na_initial_analysis_cache_hit = bool(cache_hit_this_run)
+                st.success("Laporan berhasil diekstrak. Tinjau preview dan konflik sebelum menerapkan hasil ke Langkah 1–4.")
+                st.rerun()
+
+        parsed_intake = st.session_state.get("na_initial_analysis_parsed")
+        if isinstance(parsed_intake, dict) and parsed_intake.get("schema_version") == PARSER_SCHEMA_VERSION:
+            counts = parsed_intake.get("counts") or {}
+            usage = parsed_intake.get("usage") or {}
+            metric_cols = st.columns(4)
+            metric_cols[0].metric("Pembanding valid", int(counts.get("comparables") or 0))
+            metric_cols[1].metric("Risiko", int(counts.get("risks") or 0))
+            metric_cols[2].metric("Fasilitas", int(counts.get("facilities") or 0))
+            metric_cols[3].metric("Item BoQ", int(counts.get("boq_items") or 0))
+            st.caption(f"Pembanding dikecualikan dari valuasi utama: {counts.get('comparables_excluded', 0)} · pembanding ditahan karena bukti harga belum cocok: {counts.get('comparables_unmapped', 0)}.")
+            if st.session_state.get("na_initial_analysis_cache_hit"):
+                st.caption("Hasil ini dibaca dari cache; tidak ada permintaan Gemini baru untuk laporan ini.")
+            elif usage.get("prompt_tokens") is not None or usage.get("output_tokens") is not None:
+                st.caption(f"Pemakaian pada parsing tersimpan: {usage.get('api_calls', 1)} percobaan API · input {usage.get('prompt_tokens') or '—'} token · output {usage.get('output_tokens') or '—'} token · model {parsed_intake.get('model') or GEMINI_MODEL}. Ini bukan sisa kuota project Google.")
+            with st.expander("Preview data yang akan masuk ke Langkah 1–4", expanded=True):
+                prop_preview = parsed_intake.get("property") or {}
+                st.markdown("**Langkah 1 — Identitas lelang dan legalitas**")
+                st.json({k: v for k, v in prop_preview.items() if v not in (None, "")})
+                st.markdown("**Langkah 2 — Survei, lokasi, dan risiko**")
+                survey_preview = parsed_intake.get("survey") or {}
+                st.write({k: v for k, v in survey_preview.items() if v not in (None, "", [], False)})
+                loc_preview = parsed_intake.get("location") or {}
+                st.write({k: v for k, v in loc_preview.items() if k != "facilities" and v not in (None, "", [])})
+                if loc_preview.get("facilities"):
+                    st.dataframe(pd.DataFrame(loc_preview["facilities"]), use_container_width=True, hide_index=True)
+                risk_preview = parsed_intake.get("risks") or []
+                if risk_preview:
+                    st.dataframe(pd.DataFrame(risk_preview), use_container_width=True, hide_index=True)
+                demand_preview = parsed_intake.get("buyer_demand") or {}
+                if any(v for v in demand_preview.values()):
+                    st.markdown("**Buyer Demand & Positioning (diteruskan ke Location/Market Intelligence)**")
+                    st.json(demand_preview)
+                st.markdown("**Langkah 3 — Pembanding pasar**")
+                comp_preview = parsed_intake.get("comparables") or []
+                if comp_preview:
+                    st.dataframe(pd.DataFrame(comp_preview), use_container_width=True, hide_index=True)
+                else:
+                    st.caption("Tidak ada pembanding yang berhasil dipetakan menjadi baris bernama + harga dengan evidence yang memadai.")
+                unmapped_comps = parsed_intake.get("unmapped_comparables") or []
+                if unmapped_comps:
+                    with st.expander(f"Pembanding ditahan dari editor ({len(unmapped_comps)})", expanded=True):
+                        st.dataframe(pd.DataFrame(unmapped_comps), use_container_width=True, hide_index=True)
+                st.markdown("**Langkah 4 — BoQ / RAB**")
+                boq_preview = parsed_intake.get("boq") or []
+                if boq_preview:
+                    st.dataframe(pd.DataFrame(boq_preview), use_container_width=True, hide_index=True)
+                else:
+                    st.caption("Tidak ada item BoQ yang berhasil diekstrak.")
+                guidance_preview = parsed_intake.get("valuation_guidance") or {}
+                if any(v is not None for v in guidance_preview.values()):
+                    st.markdown("**Referensi rentang harga dari laporan analis (bukan FMV/ARV final PFMS)**")
+                    st.json(guidance_preview)
+            conflicts = parsed_intake.get("conflicts") or []
+            missing_verify = parsed_intake.get("missing_or_unverified") or []
+            validation_warnings = parsed_intake.get("validation_warnings") or []
+            if conflicts:
+                st.warning("Konflik data yang perlu diselesaikan: " + " | ".join(str(x) for x in conflicts))
+            if missing_verify:
+                with st.expander(f"Data/hal yang belum diverifikasi ({len(missing_verify)})", expanded=True):
+                    for item in missing_verify:
+                        st.write("• " + str(item))
+            if validation_warnings:
+                with st.expander(f"Peringatan validasi evidence ({len(validation_warnings)})", expanded=True):
+                    for item in validation_warnings:
+                        st.write("• " + str(item))
+            with st.expander(f"Evidence kutipan ({len(parsed_intake.get('evidence') or [])})", expanded=False):
+                st.dataframe(pd.DataFrame(parsed_intake.get("evidence") or []), use_container_width=True, hide_index=True)
+            apply_mode = st.radio(
+                "Cara menerapkan hasil parsing",
+                ["Isi kolom kosong dan gabungkan tabel tanpa duplikasi", "Ganti field/tabel terkait dengan hasil laporan ini"],
+                index=0,
+                key="na_initial_analysis_apply_mode",
+                horizontal=True,
+            )
+            apply_col, clear_col = st.columns([2, 1])
+            with apply_col:
+                if st.button("✅ Terapkan hasil parsing ke Langkah 1–4", type="primary", use_container_width=True, key="na_apply_initial_analysis"):
+                    overwrite = apply_mode.startswith("Ganti")
+                    patch = build_initial_analysis_patch(parsed_intake, dict(st.session_state), overwrite=overwrite)
+                    apply_initial_analysis_patch(st.session_state, patch)
+                    st.session_state.na_initial_analysis_apply_warnings = patch.get("_initial_analysis_apply_warnings", [])
+                    st.session_state.na_analysis_step = 1
+                    st.success("Hasil parsing diterapkan ke draft Langkah 1–4. Status legal, status hunian, struktur, dan persetujuan biaya tetap memerlukan konfirmasi Owner.")
+                    st.rerun()
+            with clear_col:
+                if st.button("Hapus preview", use_container_width=True, key="na_clear_initial_preview"):
+                    st.session_state.pop("na_initial_analysis_parsed", None)
+                    st.session_state.pop("na_initial_analysis_cache_key", None)
+                    st.rerun()
+        if st.session_state.get("na_initial_analysis_meta"):
+            intake_meta = st.session_state.na_initial_analysis_meta
+            st.success("Draft hasil parsing sudah pernah diterapkan ke Langkah 1–4.")
+            st.caption(f"Schema {intake_meta.get('schema_version')} · diparse {intake_meta.get('parsed_at')} · sumber hash {str(intake_meta.get('source_hash') or '')[:12]}…")
+        if st.session_state.get("na_initial_analysis_apply_warnings"):
+            with st.expander("Catatan penerapan ke form", expanded=False):
+                for item in st.session_state.na_initial_analysis_apply_warnings:
+                    st.write("• " + str(item))
+
+    st.caption("Parser dokumen lelang di bawah tetap tersedia untuk membaca dan mencocokkan tanggal/ketentuan resmi dari PDF atau foto KPKNL. Gunakan bila laporan awal belum memuat bukti dokumen resmi; hasilnya perlu dibandingkan dengan data Step 1.")
     uploaded = st.file_uploader("Upload pengumuman lelang (PDF, PNG, JPG, WEBP)", type=["pdf", "png", "jpg", "jpeg", "webp"], key="na_document")
     if st.button("Parse dengan Gemini AI", type="secondary", disabled=uploaded is None):
         try:
@@ -1332,6 +1527,8 @@ elif page == "New Auction Analysis":
                 edited_normalized[date_col] = edited_normalized[date_col].apply(comparable_date_to_iso)
         st.session_state.na_comparables_editor = edited_normalized.copy()
         st.session_state.na_comparables_current = edited_normalized.to_dict(orient="records")
+        if st.session_state.get("na_initial_analysis_meta", {}).get("counts", {}).get("comparables"):
+            st.info("Pembanding dari Editor Analisa Awal Terpadu sudah dimuat. Gunakan parser Gemini di bawah hanya untuk listing TAMBAHAN yang belum tercakup, agar tidak memproses ulang data yang sama.")
         st.markdown("#### Pemeriksaan kualitas listing dengan AI (opsional)")
         st.caption("Gemini membantu menilai relevansi setiap listing, menemukan data yang janggal, dan menyarankan penyesuaian hanya bila perbedaannya terlihat pada input. Gemini tidak mencari harga transaksi yang tidak tersedia dan tidak menetapkan ARV akhir. Python tetap menghitung valuasi.")
         market_review_rows = edited_normalized.to_dict(orient="records")
@@ -1526,6 +1723,8 @@ elif page == "New Auction Analysis":
         for photo in _get_survey_photo_payloads()[:5]:
             available_rab_files.append((photo["bytes"], photo.get("mime_type") or "image/jpeg", photo.get("name") or "survey-photo.jpg"))
         st.caption(f"Berkas visual tersedia untuk RAB: {len(available_rab_files)} (dokumen lelang + maksimal 5 foto survei). Bila foto fasad saja, AI tidak boleh menyimpulkan interior/struktur/MEP rusak.")
+        if st.session_state.get("na_initial_analysis_meta", {}).get("counts", {}).get("boq_items"):
+            st.info("BoQ dari Editor Analisa Awal Terpadu sudah dimuat. Jalankan parsing RAB terpisah hanya untuk menambah scope baru atau menganalisis foto/dokumen tambahan; hindari mengirim ulang isi yang sama ke Gemini.")
         rab_inputs_sufficient = bool(st.session_state.get("na_building") or st.session_state.get("na_land") or available_rab_files or st.session_state.na_rab_condition_description.strip())
         if st.button("✨ Susun RAB awal dengan Gemini", type="secondary", disabled=not GEMINI_KEY or not rab_inputs_sufficient, key="na_generate_rab"):
             context = {
@@ -1903,7 +2102,7 @@ elif page == "New Auction Analysis":
             "risk_adjusted_ceiling": st.session_state.na_risk_ceiling, "npoptkp_eligible": st.session_state.na_npoptkp_eligible,
             "fatal_access_or_environment_confirmed": bool(st.session_state.get("na_fatal_access_environment", False)),
         }
-        survey_data = {"survey_status": st.session_state.na_survey_status, "occupancy_status": st.session_state.na_survey_status, "survey_date": st.session_state.na_survey_date, "possession_cost": st.session_state.na_possession_cost, "possession_risk_reserve": st.session_state.na_possession_risk_reserve, "possession_months": st.session_state.na_possession_months, "road_width_m": st.session_state.na_road_width, "access": st.session_state.na_access, "physical_condition": st.session_state.na_physical_condition, "structure_verified_safe": bool(st.session_state.get("na_structure_verified_safe", False)), "owner_assessed_structure_safe": bool(st.session_state.get("na_owner_assessed_structure_safe", False)), "building_age_years": st.session_state.get("na_building_age_years"), "structure_assessment_notes": st.session_state.get("na_structure_assessment_notes", ""), "interior_inspected": st.session_state.na_interior_inspected, "fatal_security_threat_confirmed": bool(st.session_state.get("na_fatal_security_threat", False)), "possession_plan_confirmed": bool(st.session_state.get("na_possession_plan_confirmed", False)), "facade_description": st.session_state.na_facade_manual, "survey_notes": st.session_state.na_survey_notes, "location_context": st.session_state.get("na_location_context", "")}
+        survey_data = {"survey_status": st.session_state.na_survey_status, "occupancy_status": st.session_state.na_survey_status, "survey_date": st.session_state.na_survey_date, "possession_cost": st.session_state.na_possession_cost, "possession_risk_reserve": st.session_state.na_possession_risk_reserve, "possession_months": st.session_state.na_possession_months, "road_width_m": st.session_state.na_road_width, "access": st.session_state.na_access, "physical_condition": st.session_state.na_physical_condition, "structure_verified_safe": bool(st.session_state.get("na_structure_verified_safe", False)), "owner_assessed_structure_safe": bool(st.session_state.get("na_owner_assessed_structure_safe", False)), "building_age_years": st.session_state.get("na_building_age_years"), "structure_assessment_notes": st.session_state.get("na_structure_assessment_notes", ""), "interior_inspected": st.session_state.na_interior_inspected, "fatal_security_threat_confirmed": bool(st.session_state.get("na_fatal_security_threat", False)), "possession_plan_confirmed": bool(st.session_state.get("na_possession_plan_confirmed", False)), "facade_description": st.session_state.na_facade_manual, "survey_notes": st.session_state.na_survey_notes, "location_context": st.session_state.get("na_location_context", ""), "initial_analysis_intake": st.session_state.get("na_initial_analysis_meta", {})}
         legal_data = {"identity_verified": bool(st.session_state.na_legal_verified or st.session_state.get("na_skpt_verified", False)), "skpt_verified": bool(st.session_state.get("na_skpt_verified", False)), "skpt_notes": st.session_state.get("na_skpt_notes", ""), "original_certificate_status": st.session_state.get("na_original_certificate_status", "Belum diverifikasi"), "dispute_detected": st.session_state.na_dispute, "fatal_legal_issue_confirmed": bool(st.session_state.get("na_fatal_legal_confirmed", False)), "tax_rules_verified": st.session_state.na_tax_verified, "tax_region": st.session_state.na_tax_region, "tax_rule_source_url": st.session_state.na_tax_rule_source}
         renovation_items_data = [r for r in st.session_state.get("na_renovation_items_current", []) if str(r.get("work_item") or "").strip()]
         renovation_item_total = sum(max(0, to_float(r.get("quantity"))) * max(0, to_float(r.get("unit_cost"))) for r in renovation_items_data if rab_item_is_in_scope(r))
