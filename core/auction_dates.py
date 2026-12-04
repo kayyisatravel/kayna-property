@@ -199,3 +199,36 @@ def apply_extracted_auction_dates(state: Any, extracted: dict[str, Any], *, docu
     evidence = extracted.get("field_evidence") if isinstance(extracted.get("field_evidence"), dict) else {}
     state["na_auction_date_evidence"] = {field: evidence.get(field) for field in ("auction_date", "deposit_deadline", "payment_deadline") if evidence.get(field)}
     return applied
+
+
+def property_auction_date(record: dict[str, Any] | None) -> date | None:
+    """Read the current auction date from a saved property row or its latest snapshot."""
+    if not isinstance(record, dict):
+        return None
+    payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
+    input_data = payload.get("input_data") if isinstance(payload.get("input_data"), dict) else {}
+    latest = payload.get("latest_analysis") if isinstance(payload.get("latest_analysis"), dict) else {}
+    input_property = input_data.get("property") if isinstance(input_data.get("property"), dict) else {}
+    latest_property = latest.get("property") if isinstance(latest.get("property"), dict) else {}
+    for value in (record.get("auction_date"), input_property.get("auction_date"), latest_property.get("auction_date")):
+        normalized = normalize_auction_date(value)
+        if normalized:
+            try:
+                return date.fromisoformat(normalized)
+            except ValueError:
+                continue
+    return None
+
+
+def partition_properties_by_auction_date(
+    properties: list[dict[str, Any]] | None, today: date
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return (current/undated, expired) without deleting or mutating saved rows."""
+    current: list[dict[str, Any]] = []
+    expired: list[dict[str, Any]] = []
+    for row in properties or []:
+        if not isinstance(row, dict):
+            continue
+        auction_date = property_auction_date(row)
+        (expired if auction_date is not None and auction_date < today else current).append(row)
+    return current, expired

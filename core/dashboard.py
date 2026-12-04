@@ -83,19 +83,25 @@ def build_dashboard_view(
         name = prop.get("name") or details.get("name") or prop.get("lot_code") or "Properti lelang"
         lot = prop.get("lot_code") or details.get("lot_code") or ""
         status = str(prop.get("lifecycle_status") or "PROSPECT")
+        current_auction_date = _as_date(details.get("auction_date") or prop.get("auction_date"))
+        # Once the auction itself has passed, suppress the entire object's old
+        # agenda from the upcoming-deadlines widget. The property and event history
+        # remain stored and accessible elsewhere.
+        if current_auction_date is not None and current_auction_date < today:
+            continue
         for key, label in (("deposit_deadline", "Batas setor jaminan"), ("auction_date", "Tanggal lelang")):
             event_date = _as_date(details.get(key) or prop.get(key))
             if not event_date:
                 continue
             days = (event_date - today).days
-            # Keep near-term and overdue dates visible. Very old dates are not useful
-            # on the first dashboard; still retain those up to 14 days overdue.
-            if -14 <= days <= 60:
+            # Upcoming schedule only: never display a past deposit deadline or
+            # auction date in the near-term agenda.
+            if 0 <= days <= 60:
                 auction_events.append({
                     "date": event_date.isoformat(), "date_obj": event_date,
                     "days": days, "event": label, "property": name,
                     "lot_code": lot, "status": status,
-                    "urgency": "Lewat" if days < 0 else ("Hari ini" if days == 0 else f"{days} hari lagi"),
+                    "urgency": "Hari ini" if days == 0 else f"{days} hari lagi",
                 })
     auction_events.sort(key=lambda x: (x["date_obj"], 0 if x["event"] == "Batas setor jaminan" else 1, x["property"]))
 
